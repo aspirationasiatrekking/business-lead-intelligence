@@ -1,7 +1,11 @@
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
+from threading import Lock
 from time import monotonic
+from urllib.parse import urlparse
 
+from src.lead_intelligence.models.business import Business
 from src.lead_intelligence.models.extraction_status import ExtractionStatus
 from src.lead_intelligence.models.pipeline_progress import PipelineProgress
 from src.lead_intelligence.models.pipeline_result import PipelineResult
@@ -20,7 +24,12 @@ class LeadPipelineService:
         search_factory: Callable[[], BusinessSearchService] = BusinessSearchService,
         contact_service: ContactDiscoveryService | None = None,
         scoring_service: LeadScoringService | None = None,
+        *,
+        contact_workers: int = 1,
     ) -> None:
+        if type(contact_workers) is not int or not 1 <= contact_workers <= 5:
+            raise ValueError("Contact workers must be between 1 and 5")
+        self.contact_workers = contact_workers
         self.search_factory = search_factory
         self.contact_service = (
             contact_service
@@ -56,19 +65,36 @@ class LeadPipelineService:
             search_result = search.search_request(request)
         result = PipelineResult(request, search_result, warnings=warnings)
         total = search_result.total_returned
-        emit(PipelineProgress("processing", 0, total))
-        for index, original in enumerate(search_result.businesses):
+        ordered: dict[int, tuple[Business, list[ProcessingFailure]]] = {}
+        locks: dict[str, Lock] = {}
+        for original in search_result.businesses:
+            if original.website:
+                try:
+                    host = urlparse(original.website).hostname or ""
+                except ValueError:
+                    host = ""
+                locks.setdefault(host.lower().rstrip(".").removeprefix("www."), Lock())
+
+        def process(index: int, original: Business):
             business = deepcopy(original)
             region = business.country_code or request.phone_region
+            failures = []
             try:
-                self.contact_service.discover(business, region=region)
+                # Same-site redirects are already constrained to this hostname.
+                # Keep www/non-www variants serial within the current job.
+                host = urlparse(business.website or "").hostname or ""
+                key = host.lower().rstrip(".").removeprefix("www.")
+                if key in locks:
+                    with locks[key]:
+                        self.contact_service.discover(business, region=region)
+                else:
+                    self.contact_service.discover(business, region=region)
             except Exception as exc:
-                # Roll back partially mutated contact data on unexpected errors.
                 business = deepcopy(original)
                 business.extraction_status = ExtractionStatus.FAILED
                 business.contact_page_urls = []
                 business.invalidate_score()
-                result.failures.append(
+                failures.append(
                     ProcessingFailure(
                         index, "contact_discovery", type(exc).__name__, original.name
                     )
@@ -77,13 +103,53 @@ class LeadPipelineService:
                 self.scoring_service.evaluate_business(business, region=region)
             except Exception as exc:
                 business.invalidate_score()
-                result.failures.append(
+                failures.append(
                     ProcessingFailure(
                         index, "scoring", type(exc).__name__, original.name
                     )
                 )
+            return business, failures
+
+        def report(stage):
+            businesses = [item[0] for item in ordered.values()]
+            emit(
+                PipelineProgress(
+                    stage=stage,
+                    processed=len(ordered),
+                    total=total,
+                    website_failures=sum(
+                        b.extraction_status
+                        in {ExtractionStatus.FAILED, ExtractionStatus.PARTIAL}
+                        for b in businesses
+                    ),
+                    processing_failures=len(search_result.failures)
+                    + sum(len(item[1]) for item in ordered.values()),
+                    email_count=sum(len(b.emails) for b in businesses),
+                    phone_count=sum(len(b.phone_numbers) for b in businesses),
+                    reported_credits=search_result.reported_credits,
+                    unknown_credit_responses=search_result.unknown_credit_responses,
+                )
+            )
+
+        report("processing")
+        if self.contact_workers == 1:
+            for index, original in enumerate(search_result.businesses):
+                ordered[index] = process(index, original)
+                report("processing")
+        else:
+            with ThreadPoolExecutor(max_workers=self.contact_workers) as executor:
+                futures = {
+                    executor.submit(process, index, original): index
+                    for index, original in enumerate(search_result.businesses)
+                }
+                for future in as_completed(futures):
+                    ordered[futures[future]] = future.result()
+                    report("processing")
+        # Completion order must not alter canonical persistence or failure order.
+        for index in sorted(ordered):
+            business, failures = ordered[index]
             result.businesses.append(business)
-            emit(PipelineProgress("processing", index + 1, total))
-        emit(PipelineProgress("completed", total, total))
+            result.failures.extend(failures)
+        report("completed")
         result.duration_seconds = monotonic() - started
         return result

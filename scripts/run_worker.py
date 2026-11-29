@@ -31,6 +31,7 @@ def main() -> int:
     mode.add_argument("--recover-job", type=UUID, help="Fail an interrupted job")
     mode.add_argument("--cancel-job", type=UUID, help="Cancel a queued job")
     parser.add_argument("--confirm-workers-stopped", action="store_true")
+    parser.add_argument("--contact-workers", type=int, choices=range(1, 6), default=5)
     args = parser.parse_args()
     if args.recover_job and not args.confirm_workers_stopped:
         parser.error("Recovery requires --confirm-workers-stopped")
@@ -59,6 +60,7 @@ def main() -> int:
         pipeline = LeadPipelineService(
             search_factory=partial(BusinessSearchService, settings=settings),
             contact_service=ContactDiscoveryService(settings=settings),
+            contact_workers=args.contact_workers,
         )
         runner = GuardedJobRunner(factory, pipeline=pipeline)
         run_guarded_worker(engine, runner, budget, job_id=args.job_id)

@@ -2,6 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from src.lead_intelligence.api.job_schemas import (
     ErrorResponse,
     JobInput,
     JobPage,
+    JobProgress,
     JobResponse,
     JobStatus,
     SearchCheckResponse,
@@ -50,6 +52,19 @@ def job_response(
     *,
     show_credits: bool = False,
 ) -> JobResponse:
+    progress = None
+    live = (
+        (job.search_metrics or {}).get("live_progress")
+        if job.status == "running"
+        else None
+    )
+    if isinstance(live, dict):
+        try:
+            progress = JobProgress.model_validate(live)
+            if progress.total is not None and progress.processed > progress.total:
+                progress = None
+        except ValidationError:
+            pass
     return JobResponse(
         id=job.id,
         query_id=query.id,
@@ -62,12 +77,25 @@ def job_response(
         started_at=job.started_at,
         completed_at=job.completed_at,
         duration_seconds=job.duration_seconds,
-        reported_credits=job.reported_credits if show_credits else None,
+        reported_credits=(
+            live.get("reported_credits")
+            if progress is not None
+            else job.reported_credits
+        )
+        if show_credits
+        else None,
         unknown_credit_responses=(
-            job.unknown_credit_responses if show_credits else None
+            (
+                live.get("unknown_credit_responses")
+                if progress is not None
+                else job.unknown_credit_responses
+            )
+            if show_credits
+            else None
         ),
         result_count=result_count,
         failure_count=failure_count,
+        progress=progress,
     )
 
 

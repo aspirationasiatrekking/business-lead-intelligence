@@ -1,7 +1,9 @@
 """Conservative recovery and durable request budgets for the worker CLI."""
 
 from collections.abc import Callable
-from time import sleep
+from dataclasses import asdict
+from datetime import UTC, datetime
+from time import monotonic, sleep
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -20,6 +22,7 @@ from src.lead_intelligence.database.services.worker import (
     WorkerJobRunner,
     exclusive_worker,
 )
+from src.lead_intelligence.models.pipeline_progress import PipelineProgress
 from src.lead_intelligence.models.pipeline_result import PipelineResult
 from src.lead_intelligence.models.search_request import SearchRequest
 from src.lead_intelligence.search.request_guard import guard_serper_requests
@@ -73,6 +76,34 @@ class GuardedJobRunner(WorkerJobRunner):
     """Check worker ownership before entering the atomic result transaction."""
 
     connection_check: Callable[[], None] | None = None
+
+    def _run_pipeline(self, job_id: UUID, request: SearchRequest) -> PipelineResult:
+        last_write = float("-inf")
+        last_stage = None
+
+        def progress(event: PipelineProgress) -> None:
+            nonlocal last_write, last_stage
+            now = monotonic()
+            if event.stage == last_stage and now - last_write < 3:
+                return
+            if self.connection_check is None:
+                raise RuntimeError("Guarded runner requires a worker connection")
+            self.connection_check()
+            with self.session_factory.begin() as session:
+                job = SearchRepository(session).get_job(job_id, lock=True)
+                if job is None or job.status != "running":
+                    raise PersistenceConflictError("Job is not running")
+                snapshot = asdict(event)
+                if event.stage == "completed":
+                    snapshot["stage"] = "saving"
+                snapshot["updated_at"] = datetime.now(UTC).isoformat()
+                job.search_metrics = {
+                    **(job.search_metrics or {}),
+                    "live_progress": snapshot,
+                }
+            last_write, last_stage = now, event.stage
+
+        return self.pipeline.run(request, on_progress=progress)
 
     def _save(
         self, job_id: UUID, request: SearchRequest, result: PipelineResult

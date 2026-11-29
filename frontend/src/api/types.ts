@@ -23,6 +23,16 @@ export type Job = {
   unknown_credit_responses: number | null
   result_count: number
   failure_count: number
+  progress?: {
+    stage: 'searching' | 'processing' | 'saving'
+    processed: number
+    total: number | null
+    website_failures: number
+    processing_failures: number
+    email_count: number
+    phone_count: number
+    updated_at: string
+  } | null
 }
 export type JobPage = { items: Job[]; limit: number; offset: number; has_more: boolean }
 

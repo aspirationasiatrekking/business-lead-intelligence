@@ -100,3 +100,55 @@ def test_invalid_request_does_not_open_search():
     with pytest.raises(TypeError, match="SearchRequest"):
         LeadPipelineService(factory).run(None)
     factory.assert_not_called()
+
+
+def test_concurrent_progress_and_order(request_data):
+    from threading import Barrier, Lock
+
+    originals = [
+        Business(name, website=f"https://{name}.example.com") for name in ("a", "b")
+    ]
+    pipeline, _, contact = make_pipeline(originals)
+    pipeline.contact_workers = 2
+    barrier = Barrier(2, timeout=5)
+    lock = Lock()
+    active = 0
+    peak = 0
+
+    def discover(business, region):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        barrier.wait()
+        business.extraction_status = ExtractionStatus.SUCCESS
+        with lock:
+            active -= 1
+
+    contact.discover.side_effect = discover
+    events = []
+    result = pipeline.run(request_data, events.append)
+    assert peak == 2
+    assert [b.name for b in result.businesses] == ["a", "b"]
+    assert [e.processed for e in events if e.stage == "processing"] == [0, 1, 2]
+    assert events[-1].website_failures == 0
+    assert not result.failures
+
+
+def test_progress_counts_website_failures_separately(request_data):
+    pipeline, _, contact = make_pipeline([Business("A")])
+
+    def discover(business, region):
+        business.extraction_status = ExtractionStatus.FAILED
+
+    contact.discover.side_effect = discover
+    events = []
+    pipeline.run(request_data, events.append)
+    assert events[-1].website_failures == 1
+    assert events[-1].processing_failures == 0
+
+
+@pytest.mark.parametrize("workers", [0, 6, True])
+def test_invalid_contact_workers(workers):
+    with pytest.raises(ValueError, match="Contact workers"):
+        LeadPipelineService(contact_workers=workers)

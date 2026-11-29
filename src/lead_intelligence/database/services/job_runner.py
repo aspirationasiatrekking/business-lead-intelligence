@@ -121,11 +121,14 @@ class DatabaseJobRunner:
                 session.flush()
                 repo.finish(job_id, "failed")
 
+    def _run_pipeline(self, job_id: UUID, request: SearchRequest) -> PipelineResult:
+        return self.pipeline.run(request)
+
     def run(self, job_id: UUID) -> str:
         request = self._claim(job_id)
         stage = "pipeline"
         try:
-            result = self.pipeline.run(request)
+            result = self._run_pipeline(job_id, request)
             stage = "persistence"
             return self._save(job_id, request, result)
         except Exception:

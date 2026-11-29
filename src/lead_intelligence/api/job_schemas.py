@@ -37,6 +37,17 @@ class JobInput(SearchInput):
     refetch: bool = False
 
 
+class JobProgress(BaseModel):
+    stage: Literal["searching", "processing", "saving"]
+    processed: int = Field(ge=0, le=100)
+    total: int | None = Field(ge=0, le=100)
+    website_failures: int = Field(ge=0, le=100)
+    processing_failures: int = Field(ge=0)
+    email_count: int = Field(ge=0)
+    phone_count: int = Field(ge=0)
+    updated_at: datetime
+
+
 class JobResponse(BaseModel):
     id: UUID
     query_id: UUID
@@ -53,6 +64,7 @@ class JobResponse(BaseModel):
     unknown_credit_responses: int | None
     result_count: int
     failure_count: int
+    progress: JobProgress | None = None
 
 
 class SearchCheckResponse(BaseModel):

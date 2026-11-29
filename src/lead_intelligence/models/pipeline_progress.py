@@ -7,6 +7,12 @@ class PipelineProgress:
     stage: Literal["searching", "processing", "completed"]
     processed: int = 0
     total: int | None = None
+    website_failures: int = 0
+    processing_failures: int = 0
+    email_count: int = 0
+    phone_count: int = 0
+    reported_credits: int | None = None
+    unknown_credit_responses: int | None = None
 
     @property
     def percent(self) -> float | None:
