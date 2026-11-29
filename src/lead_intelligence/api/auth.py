@@ -36,6 +36,7 @@ from src.lead_intelligence.auth.service import (
 class AuthConfig:
     origin: str = "https://localhost"
     development_http: bool = False
+    render_edge: bool = False
 
     def __post_init__(self) -> None:
         parsed = urlsplit(self.origin)
@@ -59,11 +60,28 @@ class AuthConfig:
         elif parsed.scheme != "https":
             raise ValueError("Authentication requires HTTPS")
 
+        if self.render_edge and (
+            self.development_http
+            or parsed.scheme != "https"
+            or parsed.netloc != parsed.hostname
+            or not parsed.netloc.endswith(".onrender.com")
+        ):
+            raise ValueError("Render edge mode requires an onrender.com HTTPS origin")
+
     @classmethod
     def load(cls) -> "AuthConfig":
         development = os.getenv("BLI_AUTH_DEV_HTTP", "0") == "1"
         default = "http://127.0.0.1:8000" if development else "https://localhost"
-        return cls(os.getenv("BLI_AUTH_ORIGIN", default), development)
+        origin = os.getenv("BLI_AUTH_ORIGIN", default)
+        edge = os.getenv("BLI_RENDER_EDGE", "0")
+        if edge not in {"0", "1"}:
+            raise ValueError("BLI_RENDER_EDGE must be 0 or 1")
+        if edge == "1" and (
+            os.getenv("BLI_ENV") != "production"
+            or os.getenv("RENDER_EXTERNAL_URL") != origin
+        ):
+            raise ValueError("Render edge mode requires the deployed Render origin")
+        return cls(origin, development, render_edge=edge == "1")
 
     @property
     def cookie_name(self) -> str:
@@ -103,7 +121,15 @@ class LoginLimiter:
 
 def _config(request: Request) -> AuthConfig:
     config = request.app.state.auth_config
-    if f"{request.url.scheme}://{request.url.netloc}" != config.origin:
+    if config.render_edge:
+        # Render Free redirects public HTTP to HTTPS and terminates TLS at its
+        # edge. It cannot receive private-network traffic. Never infer the
+        # scheme or peer identity from caller-controlled forwarding headers.
+        expected_host = urlsplit(config.origin).netloc
+        hosts = request.headers.getlist("host")
+        if hosts != [expected_host] or request.url.scheme not in {"http", "https"}:
+            raise HTTPException(403, "Invalid application origin")
+    elif f"{request.url.scheme}://{request.url.netloc}" != config.origin:
         raise HTTPException(403, "Invalid application origin")
     if config.development_http and (
         request.client is None or request.client.host not in {"127.0.0.1", "::1"}
@@ -123,6 +149,7 @@ def require_csrf(
     if (
         csrf != "1"
         or (origin is not None and origin != config.origin)
+        or (config.render_edge and origin != config.origin)
         or request.headers.get("sec-fetch-site") == "cross-site"
     ):
         raise HTTPException(403, "CSRF validation failed")

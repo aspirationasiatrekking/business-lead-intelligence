@@ -42,6 +42,6 @@ jobs:
         run: docker build -t bli:ci .
       - name: Verify non-root user and production application import
         run: |
-          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --cap-drop ALL --security-opt no-new-privileges -e BLI_AUTH_ORIGIN=https://bli.example.invalid bli:ci python -c 'import os; from pathlib import Path; from src.lead_intelligence.api.app import app; assert os.getuid() == 10001; assert app.docs_url is None; assert Path("frontend/dist/index.html").is_file()'
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --cap-drop ALL --security-opt no-new-privileges -e BLI_AUTH_ORIGIN=https://bli.example.invalid bli:ci python -c 'import os; from pathlib import Path; from src.lead_intelligence.api.app import app; assert os.getuid() == 10001; assert 1000 in os.getgroups(); assert app.docs_url is None; assert Path("frontend/dist/index.html").is_file()'
       - name: Verify worker entry point without running paid work
         run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges bli:ci python -m scripts.run_worker --help
