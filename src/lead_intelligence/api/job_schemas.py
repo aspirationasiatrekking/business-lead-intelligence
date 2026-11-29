@@ -49,8 +49,8 @@ class JobResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     duration_seconds: float | None
-    reported_credits: int
-    unknown_credit_responses: int
+    reported_credits: int | None
+    unknown_credit_responses: int | None
     result_count: int
     failure_count: int
 

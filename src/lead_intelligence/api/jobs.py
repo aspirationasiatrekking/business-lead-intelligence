@@ -47,6 +47,8 @@ def job_response(
     query: SearchQueryRecord,
     result_count: int = 0,
     failure_count: int = 0,
+    *,
+    show_credits: bool = False,
 ) -> JobResponse:
     return JobResponse(
         id=job.id,
@@ -60,8 +62,10 @@ def job_response(
         started_at=job.started_at,
         completed_at=job.completed_at,
         duration_seconds=job.duration_seconds,
-        reported_credits=job.reported_credits,
-        unknown_credit_responses=job.unknown_credit_responses,
+        reported_credits=job.reported_credits if show_credits else None,
+        unknown_credit_responses=(
+            job.unknown_credit_responses if show_credits else None
+        ),
         result_count=result_count,
         failure_count=failure_count,
     )
@@ -92,7 +96,11 @@ def newest_first(statement):
 
 
 @router.post("/searches/check")
-def check_search(body: SearchInput, session: SessionDep) -> SearchCheckResponse:
+def check_search(
+    body: SearchInput,
+    session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> SearchCheckResponse:
     request = body.to_domain()
     # An active job takes priority over history, even if timestamps tie.
     statement = job_statement().where(*signature_conditions(request))
@@ -100,7 +108,11 @@ def check_search(body: SearchInput, session: SessionDep) -> SearchCheckResponse:
         statement.order_by(SearchJobRecord.status.in_(ACTIVE).desc())
     ).limit(1)
     row = session.execute(statement).first()
-    latest = job_response(*row) if row is not None else None
+    latest = (
+        job_response(*row, show_credits=principal.role == "admin")
+        if row is not None
+        else None
+    )
     active = latest is not None and latest.status in ACTIVE
     return SearchCheckResponse(
         exists=latest is not None,
@@ -124,13 +136,14 @@ def submit_job(
         parent = session.get(SearchQueryRecord, job.query_id)
         if parent is None:
             raise RecordNotFoundError("Search query not found.")
-        response = job_response(job, parent)
+        response = job_response(job, parent, show_credits=principal.role == "admin")
     return response
 
 
 @router.get("/jobs")
 def list_jobs(
     session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0, le=100000)] = 0,
     status: JobStatus | None = None,
@@ -141,7 +154,10 @@ def list_jobs(
     statement = newest_first(statement).offset(offset).limit(limit + 1)
     rows = session.execute(statement).all()
     return JobPage(
-        items=[job_response(*row) for row in rows[:limit]],
+        items=[
+            job_response(*row, show_credits=principal.role == "admin")
+            for row in rows[:limit]
+        ],
         limit=limit,
         offset=offset,
         has_more=len(rows) > limit,
@@ -149,9 +165,13 @@ def list_jobs(
 
 
 @router.get("/jobs/{job_id}", responses={404: {"model": ErrorResponse}})
-def get_job(job_id: UUID, session: SessionDep) -> JobResponse:
+def get_job(
+    job_id: UUID,
+    session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> JobResponse:
     statement = job_statement().where(SearchJobRecord.id == job_id)
     row = session.execute(statement).one_or_none()
     if row is None:
         raise RecordNotFoundError("Search job not found.")
-    return job_response(*row)
+    return job_response(*row, show_credits=principal.role == "admin")

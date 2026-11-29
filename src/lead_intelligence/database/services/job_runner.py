@@ -75,7 +75,9 @@ class DatabaseJobRunner:
             job.unknown_credit_responses = search.unknown_credit_responses
             job.stop_reason = search.stop_reason
             job.warnings = list(search.warnings) + list(result.warnings)
+            # Preserve durable attempt reservations across finalization.
             job.search_metrics = {
+                **(job.search_metrics or {}),
                 "total_discovered": search.total_discovered,
                 "total_mapped": search.total_mapped,
                 "duplicate_count": search.duplicate_count,

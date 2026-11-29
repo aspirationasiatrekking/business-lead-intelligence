@@ -1,0 +1,120 @@
+"""Conservative recovery and durable request budgets for the worker CLI."""
+
+from collections.abc import Callable
+from time import sleep
+from uuid import UUID
+
+from sqlalchemy import select, text
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from src.lead_intelligence.database.exceptions import PersistenceConflictError
+from src.lead_intelligence.database.models import SearchJobRecord
+from src.lead_intelligence.database.repositories.search import SearchRepository
+from src.lead_intelligence.database.services.request_budget import (
+    RequestBudget,
+    reserve_attempt,
+)
+from src.lead_intelligence.database.services.worker import (
+    POLL_SECONDS,
+    WorkerJobRunner,
+    exclusive_worker,
+)
+from src.lead_intelligence.models.pipeline_result import PipelineResult
+from src.lead_intelligence.models.search_request import SearchRequest
+from src.lead_intelligence.search.request_guard import guard_serper_requests
+
+
+def check_connection(conn: Connection, backend_pid: int) -> None:
+    if conn.invalidated or conn.scalar(text("SELECT pg_backend_pid()")) != backend_pid:
+        raise RuntimeError("Worker lock connection lost")
+
+
+def require_no_running_jobs(factory: sessionmaker[Session]) -> None:
+    # An abandoned running job is ambiguous: do not automatically replay it.
+    with factory() as session:
+        running = session.scalar(
+            select(SearchJobRecord.id)
+            .where(SearchJobRecord.status == "running")
+            .limit(1)
+        )
+        if running is not None:
+            raise PersistenceConflictError("A running job requires operator review")
+
+
+def manage_job(
+    engine: Engine,
+    factory: sessionmaker[Session],
+    job_id: UUID,
+    *,
+    recover: bool,
+) -> None:
+    """Terminalize a reviewed job without sending a request or replaying it."""
+    with exclusive_worker(engine):
+        with factory.begin() as session:
+            repo = SearchRepository(session)
+            job = repo.get_job(job_id, lock=True)
+            expected = "running" if recover else "queued"
+            if job is None or job.status != expected:
+                raise PersistenceConflictError("Job is not in the expected state")
+            if recover:
+                job.warnings = [
+                    *(job.warnings or []),
+                    "Operator recovered interrupted job; "
+                    "provider usage may be incomplete.",
+                ]
+                job.stop_reason = "interrupted"
+                session.flush()
+            repo.finish(job_id, "failed" if recover else "cancelled")
+    print(f"Job {job_id}: {'failed' if recover else 'cancelled'}", flush=True)
+
+
+class GuardedJobRunner(WorkerJobRunner):
+    """Check worker ownership before entering the atomic result transaction."""
+
+    connection_check: Callable[[], None] | None = None
+
+    def _save(
+        self, job_id: UUID, request: SearchRequest, result: PipelineResult
+    ) -> str:
+        if self.connection_check is None:
+            raise RuntimeError("Guarded runner requires a worker connection")
+        self.connection_check()
+        return super()._save(job_id, request, result)
+
+
+def run_guarded_worker(
+    engine: Engine,
+    runner: GuardedJobRunner,
+    budget: RequestBudget,
+    *,
+    job_id: UUID | None = None,
+) -> None:
+    factory = runner.session_factory
+    with exclusive_worker(engine) as conn:
+        pid = conn.scalar(text("SELECT pg_backend_pid()"))
+        while True:
+            check_connection(conn, pid)
+            require_no_running_jobs(factory)
+            selected = job_id if job_id is not None else runner.next_job_id()
+            if selected is not None:
+
+                def guard(selected: UUID = selected) -> None:
+                    check_connection(conn, pid)
+                    with factory.begin() as session:
+                        reserve_attempt(session, selected, budget)
+                    check_connection(conn, pid)
+
+                print(f"Executing job {selected}", flush=True)
+                runner.connection_check = lambda: check_connection(conn, pid)
+                try:
+                    with guard_serper_requests(guard):
+                        # Keep claim, save and failure transaction boundaries.
+                        status = runner.run(selected)
+                finally:
+                    runner.connection_check = None
+                check_connection(conn, pid)
+                print(f"Job {selected}: {status}", flush=True)
+            if job_id is not None:
+                return
+            sleep(POLL_SECONDS)

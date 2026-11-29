@@ -7,7 +7,12 @@ from pathlib import Path
 from uuid import UUID
 
 from src.lead_intelligence.database.engine import create_database_engine
-from src.lead_intelligence.database.services.worker import WorkerJobRunner, run_worker
+from src.lead_intelligence.database.services.guarded_worker import (
+    GuardedJobRunner,
+    manage_job,
+    run_guarded_worker,
+)
+from src.lead_intelligence.database.services.request_budget import RequestBudget
 from src.lead_intelligence.database.session import create_session_factory
 from src.lead_intelligence.database.settings import DatabaseSettings
 from src.lead_intelligence.services.business_search import BusinessSearchService
@@ -23,7 +28,12 @@ def main() -> int:
     mode.add_argument(
         "--poll", action="store_true", help="Execute eligible queued jobs"
     )
+    mode.add_argument("--recover-job", type=UUID, help="Fail an interrupted job")
+    mode.add_argument("--cancel-job", type=UUID, help="Cancel a queued job")
+    parser.add_argument("--confirm-workers-stopped", action="store_true")
     args = parser.parse_args()
+    if args.recover_job and not args.confirm_workers_stopped:
+        parser.error("Recovery requires --confirm-workers-stopped")
     engine = None
     try:
         env_file = Path(__file__).resolve().parents[1] / ".env"
@@ -32,6 +42,17 @@ def main() -> int:
             raise RuntimeError("Invalid runtime database role.")
         if database.pool_size + database.max_overflow < 2:
             raise ValueError("Worker requires two available database connections.")
+        engine = create_database_engine(database)
+        factory = create_session_factory(engine)
+        if args.recover_job or args.cancel_job:
+            manage_job(
+                engine,
+                factory,
+                args.recover_job or args.cancel_job,
+                recover=args.recover_job is not None,
+            )
+            return 0
+        budget = RequestBudget.load(env_file)
         settings = ApplicationSettings.load(env_file)
         if not settings.serper_api_key or settings.serper_rps != 1:
             raise ValueError("Worker requires a Serper key and a one-RPS limit.")
@@ -39,9 +60,8 @@ def main() -> int:
             search_factory=partial(BusinessSearchService, settings=settings),
             contact_service=ContactDiscoveryService(settings=settings),
         )
-        engine = create_database_engine(database)
-        runner = WorkerJobRunner(create_session_factory(engine), pipeline=pipeline)
-        run_worker(engine, runner, job_id=args.job_id)
+        runner = GuardedJobRunner(factory, pipeline=pipeline)
+        run_guarded_worker(engine, runner, budget, job_id=args.job_id)
         return 0
     except KeyboardInterrupt:
         print(

@@ -12,6 +12,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from src.lead_intelligence.search.request_guard import before_serper_request
 from src.lead_intelligence.settings import ApplicationSettings
 from src.lead_intelligence.utils.country_utils import (
     normalize_country_code,
@@ -162,6 +163,8 @@ class SerperSearchProvider:
             "Content-Type": "application/json",
         }
 
+        # Reserve before every physical attempt, including Tenacity retries.
+        before_serper_request()
         response = self.session.post(
             f"{self.BASE_URL}/{endpoint}",
             json=payload,
