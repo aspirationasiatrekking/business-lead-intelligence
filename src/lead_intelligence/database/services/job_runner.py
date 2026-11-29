@@ -1,3 +1,4 @@
+from time import monotonic
 from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -12,6 +13,7 @@ from src.lead_intelligence.database.repositories.search import SearchRepository
 from src.lead_intelligence.database.services.persistent_deduplication import (
     PersistentDeduplicationService,
 )
+from src.lead_intelligence.database.services.sql_profile import profile_sql
 from src.lead_intelligence.models.pipeline_result import PipelineResult
 from src.lead_intelligence.models.processing_result import ProcessingFailure
 from src.lead_intelligence.models.search_request import SearchRequest
@@ -47,7 +49,11 @@ class DatabaseJobRunner:
     ) -> str:
         if result.request != request or len(result.businesses) > request.max_results:
             raise PersistenceValidationError("Pipeline result does not match job.")
-        with self.session_factory.begin() as session:
+        save_started = monotonic()
+        with (
+            self.session_factory.begin() as session,
+            profile_sql(session, enabled=bool(result.performance)) as sql_profile,
+        ):
             repo = SearchRepository(session)
             job = repo.get_job(job_id, lock=True)
             if job is None:
@@ -76,6 +82,18 @@ class DatabaseJobRunner:
             job.stop_reason = search.stop_reason
             job.warnings = list(search.warnings) + list(result.warnings)
             # Preserve durable attempt reservations across finalization.
+            # Flush pending result writes before recording the measured save work.
+            session.flush()
+            if result.performance:
+                result.performance["save_before_finalization_seconds"] = round(
+                    monotonic() - save_started, 6
+                )
+                result.performance["save_sql_count_before_finalization"] = (
+                    sql_profile.count if sql_profile.available else None
+                )
+                result.performance["save_sql_seconds_before_finalization"] = (
+                    round(sql_profile.seconds, 6) if sql_profile.available else None
+                )
             job.search_metrics = {
                 **(job.search_metrics or {}),
                 "total_discovered": search.total_discovered,
@@ -94,6 +112,7 @@ class DatabaseJobRunner:
                 "unique_persisted": len(seen),
                 "ambiguous_matches": ambiguous,
                 "pipeline_duration_seconds": result.duration_seconds,
+                **({"performance": result.performance} if result.performance else {}),
             }
             if ambiguous:
                 job.warnings.append("Ambiguous business identities kept separate.")
@@ -130,7 +149,15 @@ class DatabaseJobRunner:
         try:
             result = self._run_pipeline(job_id, request)
             stage = "persistence"
-            return self._save(job_id, request, result)
+            started = monotonic()
+            status = self._save(job_id, request, result)
+            if result.performance:
+                print(
+                    f"Job {job_id} save wall time (including commit): "
+                    f"{monotonic() - started:.3f}s",
+                    flush=True,
+                )
+            return status
         except Exception:
             self._fail(job_id, stage)
             raise

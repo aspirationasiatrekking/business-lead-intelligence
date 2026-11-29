@@ -17,6 +17,7 @@ class PipelineResult:
     failures: list[ProcessingFailure] = field(default_factory=list)
     duration_seconds: float = 0.0
     warnings: list[str] = field(default_factory=list)
+    performance: dict = field(default_factory=dict)
 
     @property
     def total_processed(self) -> int:

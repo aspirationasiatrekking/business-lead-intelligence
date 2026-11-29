@@ -13,6 +13,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from src.lead_intelligence.utils.performance import record_website_failure, timed
 from src.lead_intelligence.utils.secure_transport import (
     SecureHTTPTransport,
 )
@@ -376,7 +377,8 @@ def fetch_website_page(url: str, *, business_only: bool = False) -> FetchedPage 
     """Fetch website HTML and handle final request failures."""
 
     try:
-        return _request_website_html(url, business_only=business_only)
+        with timed("website_fetch_logical"):
+            return _request_website_html(url, business_only=business_only)
 
     except (
         httpx.HTTPError,
@@ -384,9 +386,13 @@ def fetch_website_page(url: str, *, business_only: bool = False) -> FetchedPage 
         ValueError,
         ResponseTooLargeError,
     ) as error:
-        logging.getLogger(__name__).warning(
-            "Website fetch failed (%s)", type(error).__name__
+        reason = (
+            f"HTTP_{error.response.status_code}"
+            if isinstance(error, httpx.HTTPStatusError)
+            else type(error).__name__
         )
+        record_website_failure(reason)
+        logging.getLogger(__name__).warning("Website fetch failed (%s)", reason)
 
         return None
 

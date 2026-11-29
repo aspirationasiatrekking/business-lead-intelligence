@@ -30,6 +30,7 @@ from src.lead_intelligence.utils.business_identity import normalize_serper_cid
 from src.lead_intelligence.utils.country_utils import (
     normalize_country_code,
 )
+from src.lead_intelligence.utils.performance import timed
 from src.lead_intelligence.utils.website_policy import is_candidate_business_website
 
 
@@ -199,7 +200,8 @@ class BusinessSearchService:
         credits_recorded = False
 
         try:
-            resolved_response = self.provider.resolve_links(deepcopy(response))
+            with timed("serper_resolve_logical"):
+                resolved_response = self.provider.resolve_links(deepcopy(response))
 
             self._record_credits(
                 resolved_response,
@@ -336,12 +338,13 @@ class BusinessSearchService:
             credits_recorded = False
 
             try:
-                response = self.provider.search_places(
-                    query=query,
-                    country=country,
-                    page=page,
-                    num=self.PAGE_SIZE,
-                )
+                with timed("serper_places_logical"):
+                    response = self.provider.search_places(
+                        query=query,
+                        country=country,
+                        page=page,
+                        num=self.PAGE_SIZE,
+                    )
 
                 self._record_credits(response, result)
                 credits_recorded = True
@@ -391,10 +394,11 @@ class BusinessSearchService:
                 page=page,
             )
 
-            mapping_result = map_serper_places_with_report(
-                places,
-                region=region,
-            )
+            with timed("mapping_and_geography"):
+                mapping_result = map_serper_places_with_report(
+                    places,
+                    region=region,
+                )
 
             for failure in mapping_result.failures:
                 failure.item_index += item_offset
@@ -409,9 +413,10 @@ class BusinessSearchService:
 
             # Deduplication mutates Business records.
             # Preserve the original mapped records.
-            unique_businesses = self.deduplication_service.deduplicate(
-                deepcopy(mapped_businesses)
-            )
+            with timed("search_deduplication"):
+                unique_businesses = self.deduplication_service.deduplicate(
+                    deepcopy(mapped_businesses)
+                )
 
             result.duplicate_count = result.total_mapped - len(unique_businesses)
 
@@ -460,10 +465,11 @@ class BusinessSearchService:
                 continue
             result.website_search_requests += 1
             try:
-                response = self.provider.search_organic(
-                    f"{business.name} {business.address or ''} official website",
-                    country=country,
-                )
+                with timed("serper_organic_logical"):
+                    response = self.provider.search_organic(
+                        f"{business.name} {business.address or ''} official website",
+                        country=country,
+                    )
             except self.PROVIDER_ERRORS as error:
                 result.unknown_credit_responses += 1
                 result.warnings.append(

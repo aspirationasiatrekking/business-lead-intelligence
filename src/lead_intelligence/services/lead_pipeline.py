@@ -14,6 +14,7 @@ from src.lead_intelligence.models.search_request import SearchRequest
 from src.lead_intelligence.services.business_search import BusinessSearchService
 from src.lead_intelligence.services.contact_discovery import ContactDiscoveryService
 from src.lead_intelligence.services.lead_scoring import LeadScoringService
+from src.lead_intelligence.utils.performance import PerformanceProfile, activate
 
 
 class LeadPipelineService:
@@ -49,20 +50,23 @@ class LeadPipelineService:
             raise TypeError("Expected a SearchRequest instance")
         started = monotonic()
         warnings: list[str] = []
+        profile = PerformanceProfile()
 
         def emit(event: PipelineProgress) -> None:
             nonlocal on_progress
             if on_progress is not None:
                 try:
-                    on_progress(event)
+                    with profile.measure("progress_callback"):
+                        on_progress(event)
                 except Exception as exc:
                     # A broken observer must not discard discovered leads.
                     warnings.append(f"Progress callback failed ({type(exc).__name__})")
                     on_progress = None
 
         emit(PipelineProgress("searching"))
-        with self.search_factory() as search:
-            search_result = search.search_request(request)
+        with activate(profile), profile.measure("discovery_wall"):
+            with self.search_factory() as search:
+                search_result = search.search_request(request)
         result = PipelineResult(request, search_result, warnings=warnings)
         total = search_result.total_returned
         ordered: dict[int, tuple[Business, list[ProcessingFailure]]] = {}
@@ -76,6 +80,10 @@ class LeadPipelineService:
                 locks.setdefault(host.lower().rstrip(".").removeprefix("www."), Lock())
 
         def process(index: int, original: Business):
+            with activate(profile):
+                return process_business(index, original)
+
+        def process_business(index: int, original: Business):
             business = deepcopy(original)
             region = business.country_code or request.phone_region
             failures = []
@@ -86,9 +94,11 @@ class LeadPipelineService:
                 key = host.lower().rstrip(".").removeprefix("www.")
                 if key in locks:
                     with locks[key]:
-                        self.contact_service.discover(business, region=region)
+                        with profile.measure("contact_work"):
+                            self.contact_service.discover(business, region=region)
                 else:
-                    self.contact_service.discover(business, region=region)
+                    with profile.measure("contact_work"):
+                        self.contact_service.discover(business, region=region)
             except Exception as exc:
                 business = deepcopy(original)
                 business.extraction_status = ExtractionStatus.FAILED
@@ -100,7 +110,8 @@ class LeadPipelineService:
                     )
                 )
             try:
-                self.scoring_service.evaluate_business(business, region=region)
+                with profile.measure("scoring_work"):
+                    self.scoring_service.evaluate_business(business, region=region)
             except Exception as exc:
                 business.invalidate_score()
                 failures.append(
@@ -131,6 +142,7 @@ class LeadPipelineService:
                 )
             )
 
+        contact_start = monotonic()
         report("processing")
         if self.contact_workers == 1:
             for index, original in enumerate(search_result.businesses):
@@ -145,6 +157,7 @@ class LeadPipelineService:
                 for future in as_completed(futures):
                     ordered[futures[future]] = future.result()
                     report("processing")
+        contact_wall = monotonic() - contact_start
         # Completion order must not alter canonical persistence or failure order.
         for index in sorted(ordered):
             business, failures = ordered[index]
@@ -152,4 +165,6 @@ class LeadPipelineService:
             result.failures.extend(failures)
         report("completed")
         result.duration_seconds = monotonic() - started
+        result.performance = profile.snapshot()
+        result.performance["contact_phase_wall_seconds"] = round(contact_wall, 6)
         return result
