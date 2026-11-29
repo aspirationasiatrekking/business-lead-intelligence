@@ -20,6 +20,11 @@ from src.lead_intelligence.api.dependencies import build_runtime_engine
 from src.lead_intelligence.api.errors import register_error_handlers
 from src.lead_intelligence.api.exports import router as exports_router
 from src.lead_intelligence.api.jobs import router as jobs_router
+from src.lead_intelligence.api.production import (
+    ProductionConfig,
+    SecurityMiddleware,
+    mount_frontend,
+)
 from src.lead_intelligence.api.schemas import (
     CountryResponse,
     HealthResponse,
@@ -33,8 +38,13 @@ def create_app(
     *,
     engine_factory: Callable[[], Engine] = build_runtime_engine,
     auth_config: AuthConfig | None = None,
+    production_config: ProductionConfig | None = None,
 ) -> FastAPI:
     """Create the HTTP application without connecting at import time."""
+
+    config = auth_config or AuthConfig.load()
+    production = production_config or ProductionConfig.load()
+    production.validate(config.origin, config.development_http)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -51,18 +61,15 @@ def create_app(
         version="0.1.0",
         lifespan=lifespan,
         debug=False,
+        docs_url=None if production.enabled else "/docs",
+        redoc_url=None if production.enabled else "/redoc",
+        openapi_url=None if production.enabled else "/openapi.json",
     )
 
-    application.state.auth_config = auth_config or AuthConfig.load()
+    application.state.auth_config = config
     application.state.login_limiter = LoginLimiter()
 
-    @application.middleware("http")
-    async def prevent_sensitive_caching(request: Request, call_next):
-        response = await call_next(request)
-        if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
-            response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+    application.add_middleware(SecurityMiddleware, production=production.enabled)
 
     @application.get("/health", tags=["System"])
     def health() -> HealthResponse:
@@ -96,6 +103,8 @@ def create_app(
     application.include_router(admin_router)
     application.include_router(jobs_router, dependencies=[Depends(require_user)])
     application.include_router(exports_router, dependencies=[Depends(require_user)])
+    if production.enabled:
+        mount_frontend(application, production.frontend_dir)
     return application
 
 

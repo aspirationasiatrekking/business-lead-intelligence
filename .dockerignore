@@ -1,0 +1,26 @@
+# Allow only files needed by the build. Never send the repository or env files.
+**
+!Dockerfile
+!requirements.txt
+!src/
+!src/**
+!scripts/
+!scripts/**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig*.json
+!frontend/vite.config.ts
+!frontend/public/
+!frontend/public/**
+!frontend/src/
+!frontend/src/**
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx

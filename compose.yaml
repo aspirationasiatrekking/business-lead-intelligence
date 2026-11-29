@@ -1,0 +1,50 @@
+# Local container smoke testing, not an HTTPS production deployment.
+services:
+  web:
+    build: .
+    image: bli:local
+    env_file:
+      - ${BLI_WEB_ENV_FILE:-.env.container-web}
+    environment:
+      BLI_ENV: production
+      BLI_AUTH_DEV_HTTP: "0"
+      DATABASE_SSLROOTCERT: /run/bli/ca.crt
+    volumes:
+      - type: bind
+        source: ${BLI_DB_CA_FILE:?Set BLI_DB_CA_FILE to the trusted database CA file}
+        target: /run/bli/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+  worker:
+    profiles: [worker]
+    image: bli:local
+    build: .
+    command: ["python", "-m", "scripts.run_worker", "--poll"]
+    env_file:
+      - ${BLI_WORKER_ENV_FILE:-.env.container-worker}
+    environment:
+      DATABASE_SSLROOTCERT: /run/bli/ca.crt
+    volumes:
+      - type: bind
+        source: ${BLI_DB_CA_FILE:?Set BLI_DB_CA_FILE to the trusted database CA file}
+        target: /run/bli/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
