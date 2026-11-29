@@ -45,6 +45,8 @@ class BusinessSearchService:
 
     MAX_NO_PROGRESS_PAGES = 2
 
+    MAX_DEFERRED_PAGES = 8
+
     PROVIDER_ERRORS = (
         requests.exceptions.RequestException,
         SerperResponseError,
@@ -330,6 +332,99 @@ class BusinessSearchService:
 
         unique_businesses = []
 
+        pending: list[tuple[dict, list, int, int]] = []
+        pending_cids: set[str] = set()
+
+        def consume_page(response, places, page, item_offset):
+            nonlocal unique_businesses, no_progress_pages
+            places = self._resolve_page(
+                response=response,
+                places=places,
+                result=result,
+                page=page,
+            )
+
+            with timed("mapping_and_geography"):
+                mapping_result = map_serper_places_with_report(
+                    places,
+                    region=region,
+                )
+
+            for failure in mapping_result.failures:
+                failure.item_index += item_offset
+
+                result.failures.append(failure)
+
+            mapped_businesses.extend(mapping_result.businesses)
+
+            result.total_mapped = len(mapped_businesses)
+
+            previous_unique_count = len(unique_businesses)
+
+            # Deduplication mutates Business records.
+            # Preserve the original mapped records.
+            with timed("search_deduplication"):
+                unique_businesses = self.deduplication_service.deduplicate(
+                    deepcopy(mapped_businesses)
+                )
+
+            result.duplicate_count = result.total_mapped - len(unique_businesses)
+
+            if len(unique_businesses) >= max_results:
+                return "result_limit_reached"
+            if len(unique_businesses) <= previous_unique_count:
+                no_progress_pages += 1
+            else:
+                no_progress_pages = 0
+            if no_progress_pages >= self.MAX_NO_PROGRESS_PAGES:
+                return "no_progress"
+            return None
+
+        def drain_pending():
+            # Preserve provider page order and use the original, complete payload.
+            for saved_response, saved_places, saved_page, saved_offset in pending:
+                consume_page(saved_response, saved_places, saved_page, saved_offset)
+            pending.clear()
+            pending_cids.clear()
+
+        def can_defer(places, page):
+            # Do not speculate beyond the raw result bound or across uncertain
+            # identities. Distinct valid CIDs cannot merge with each other.
+            if (
+                result.total_discovered >= max_results
+                or page >= self.MAX_SEARCH_PAGES
+                or len(pending) >= self.MAX_DEFERRED_PAGES
+                or not self._has_google_redirects(places)
+                or any(not business.serper_cid for business in mapped_businesses)
+                or any(
+                    not isinstance(place, dict)
+                    or not normalize_serper_cid(place.get("cid"))
+                    or not isinstance(place.get("title"), str)
+                    or not place["title"].strip()
+                    for place in places
+                )
+            ):
+                return False
+            # Preflight uses the real mapper so malformed records cannot imply
+            # progress. Do not record these provisional mappings as results.
+            with timed("mapping_preflight"):
+                provisional = map_serper_places_with_report(places, region=region)
+            if provisional.failures or len(provisional.businesses) != len(places):
+                return False
+            cids = {
+                business.serper_cid
+                for business in provisional.businesses
+                if business.serper_cid is not None
+            }
+            if any(not business.serper_cid for business in provisional.businesses):
+                return False
+            known = {business.serper_cid for business in mapped_businesses}
+            known.update(pending_cids)
+            if not cids - known:
+                return False
+            pending_cids.update(cids)
+            return True
+
         for page in range(
             1,
             self.MAX_SEARCH_PAGES + 1,
@@ -387,57 +482,23 @@ class BusinessSearchService:
 
             seen_pages.add(page_identity)
 
-            places = self._resolve_page(
-                response=response,
-                places=places,
-                result=result,
-                page=page,
-            )
+            if can_defer(places, page):
+                pending.append((response, places, page, item_offset))
+                continue
 
-            with timed("mapping_and_geography"):
-                mapping_result = map_serper_places_with_report(
-                    places,
-                    region=region,
-                )
-
-            for failure in mapping_result.failures:
-                failure.item_index += item_offset
-
-                result.failures.append(failure)
-
-            mapped_businesses.extend(mapping_result.businesses)
-
-            result.total_mapped = len(mapped_businesses)
-
-            previous_unique_count = len(unique_businesses)
-
-            # Deduplication mutates Business records.
-            # Preserve the original mapped records.
-            with timed("search_deduplication"):
-                unique_businesses = self.deduplication_service.deduplicate(
-                    deepcopy(mapped_businesses)
-                )
-
-            result.duplicate_count = result.total_mapped - len(unique_businesses)
-
-            if len(unique_businesses) >= max_results:
-                result.stop_reason = "result_limit_reached"
-
-                break
-
-            if len(unique_businesses) <= previous_unique_count:
-                no_progress_pages += 1
-
-            else:
-                no_progress_pages = 0
-
-            if no_progress_pages >= self.MAX_NO_PROGRESS_PAGES:
-                result.stop_reason = "no_progress"
-
+            drain_pending()
+            reason = consume_page(response, places, page, item_offset)
+            if reason:
+                result.stop_reason = reason
                 break
 
         else:
             result.stop_reason = "page_budget_reached"
+
+        # An empty/repeated/error page must not discard earlier paid results.
+        # Only defer pages that cannot meet the raw result limit by themselves.
+        if pending:
+            drain_pending()
 
         result.businesses = unique_businesses[:max_results]
         acquisition = WebsiteAcquisitionService()

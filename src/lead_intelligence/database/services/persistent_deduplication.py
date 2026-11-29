@@ -131,8 +131,42 @@ class PersistentDeduplicationService:
         incoming = business_to_complete_record(business, region=region)
         domain = complete_record_to_business(incoming)
         self._lock()
-        matches = self._matches(incoming, domain)
+        return self._persist_locked(incoming, domain)
+
+    def persist_many(
+        self, businesses: list[Business], *, region: str | None = None
+    ) -> list[PersistenceResult]:
+        """Persist a job atomically, acquiring the canonical write lock once."""
+        if not businesses:
+            return []
+        incoming_records = [
+            business_to_complete_record(business, region=region)
+            for business in businesses
+        ]
+        domains = [complete_record_to_business(record) for record in incoming_records]
+        self._lock()
+        # One database timestamp represents this observation batch. The lock
+        # remains held until the caller commits/rolls back the transaction.
         observed_at = self.session.scalar(select(func.clock_timestamp()))
+        if not isinstance(observed_at, datetime):
+            raise PersistenceConflictError("Database observation clock unavailable.")
+        return [
+            self._persist_locked(record, domain, observed_at=observed_at)
+            for record, domain in zip(incoming_records, domains, strict=True)
+        ]
+
+    def _persist_locked(
+        self,
+        incoming: BusinessRecord,
+        domain: Business,
+        *,
+        observed_at: datetime | None = None,
+    ) -> PersistenceResult:
+        # Candidate queries and flushes stay sequential so later observations
+        # see earlier canonical inserts/merges inside this same transaction.
+        matches = self._matches(incoming, domain)
+        if observed_at is None:
+            observed_at = self.session.scalar(select(func.clock_timestamp()))
         if len(matches) != 1:
             self._stamp_new(incoming, observed_at)
             self.session.add(incoming)

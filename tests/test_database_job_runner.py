@@ -80,11 +80,17 @@ def test_save_collapses_canonical_ids(setup):
     ):
         repo = repository.return_value
         repo.get_job.return_value = job
-        service.return_value.persist.return_value = PersistenceResult(
-            business_id, False
-        )
+        service.return_value.persist_many.return_value = [
+            PersistenceResult(business_id, False),
+            PersistenceResult(business_id, False),
+        ]
         assert runner._save(job_id, request, result) == "partial"
-        repo.add_result.assert_called_once_with(job_id, business_id, 1, observations[0])
+        service.return_value.persist_many.assert_called_once_with(
+            observations, region=request.phone_region
+        )
+        repo.add_results.assert_called_once_with(
+            job_id, [(business_id, observations[0])]
+        )
         repo.finish.assert_called_once_with(job_id, "partial")
     assert job.reported_credits == 3
     assert job.search_metrics["unique_persisted"] == 1

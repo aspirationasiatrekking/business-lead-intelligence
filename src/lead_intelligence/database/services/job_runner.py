@@ -66,12 +66,16 @@ class DatabaseJobRunner:
             persistence = PersistentDeduplicationService(session)
             seen = set()
             ambiguous = 0
-            for observation in result.businesses:
-                saved = persistence.persist(observation, region=request.phone_region)
+            saved_batch = persistence.persist_many(
+                result.businesses, region=request.phone_region
+            )
+            associations = []
+            for observation, saved in zip(result.businesses, saved_batch, strict=True):
                 ambiguous += int(saved.ambiguous)
                 if saved.business_id not in seen:
                     seen.add(saved.business_id)
-                    repo.add_result(job_id, saved.business_id, len(seen), observation)
+                    associations.append((saved.business_id, observation))
+            repo.add_results(job_id, associations)
 
             search = result.search_result
             for failure in search.failures + result.failures:

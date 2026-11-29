@@ -146,6 +146,38 @@ class SearchRepository:
         self.session.flush()
         return result
 
+    def add_results(
+        self, job_id: UUID, observations: list[tuple[UUID, Business]]
+    ) -> list[SearchResultRecord]:
+        """Validate a running job once and insert its ordered results together."""
+        if not observations:
+            return []
+        job = self._require_job(job_id, ("running",))
+        if len(observations) > job.max_results:
+            raise PersistenceValidationError("Invalid result position.")
+        seen: set[UUID] = set()
+        results = []
+        for position, (business_id, observation) in enumerate(observations, 1):
+            validate_id(business_id)
+            if not isinstance(observation, Business):
+                raise PersistenceValidationError("Business observation required.")
+            if business_id in seen:
+                raise PersistenceValidationError("Duplicate canonical result.")
+            seen.add(business_id)
+            results.append(
+                SearchResultRecord(
+                    job_id=job.id,
+                    business_id=business_id,
+                    position=position,
+                    extraction_status=observation.extraction_status.value,
+                    lead_score_at_discovery=observation.lead_score,
+                    score_version=observation.score_version,
+                )
+            )
+        self.session.add_all(results)
+        self.session.flush()
+        return results
+
     def add_failure(
         self,
         job_id: UUID,

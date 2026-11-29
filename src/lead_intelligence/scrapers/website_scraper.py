@@ -117,6 +117,14 @@ class UnsupportedContentError(ValueError):
     """Raised when a response contains unsupported content."""
 
 
+class WebsiteRejection(ValueError):
+    """A fixed policy category, without logging URLs or response content."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+
+
 class DownloadDeadlineExceeded(ValueError):
     """Raised when the website download budget is exceeded."""
 
@@ -162,13 +170,17 @@ def validate_response_headers(
     content_length = content_length.strip()
 
     if not content_length.isascii() or not content_length.isdecimal():
-        raise ValueError("Invalid Content-Length header")
+        raise WebsiteRejection(
+            "INVALID_CONTENT_LENGTH", "Invalid Content-Length header"
+        )
 
     try:
         declared_size = int(content_length)
 
     except ValueError as error:
-        raise ValueError("Invalid Content-Length header") from error
+        raise WebsiteRejection(
+            "INVALID_CONTENT_LENGTH", "Invalid Content-Length header"
+        ) from error
 
     if declared_size > MAX_RESPONSE_SIZE:
         raise ResponseTooLargeError("Website response exceeds allowed size")
@@ -258,15 +270,21 @@ def validate_redirect_destination(
     """Resolve and validate an HTTP redirect destination."""
 
     if not isinstance(location, str):
-        raise ValueError("Invalid redirect destination")
+        raise WebsiteRejection(
+            "INVALID_REDIRECT_DESTINATION", "Invalid redirect destination"
+        )
 
     if not location.strip():
-        raise ValueError("Redirect without destination")
+        raise WebsiteRejection(
+            "MISSING_REDIRECT_DESTINATION", "Redirect without destination"
+        )
 
     if "\\" in location or any(
         ord(character) < 32 or ord(character) == 127 for character in location
     ):
-        raise ValueError("Invalid redirect characters")
+        raise WebsiteRejection(
+            "INVALID_REDIRECT_CHARACTERS", "Invalid redirect characters"
+        )
 
     next_url = urljoin(
         current_url,
@@ -274,16 +292,18 @@ def validate_redirect_destination(
     )
 
     if not is_valid_website(next_url):
-        raise ValueError("Invalid redirect URL")
+        raise WebsiteRejection("INVALID_REDIRECT_URL", "Invalid redirect URL")
 
     current = urlparse(current_url)
     destination = urlparse(next_url)
 
     if current.scheme == "https" and destination.scheme == "http":
-        raise ValueError("HTTPS downgrade redirect is not allowed")
+        raise WebsiteRejection(
+            "HTTPS_DOWNGRADE_BLOCKED", "HTTPS downgrade redirect is not allowed"
+        )
 
     if not is_safe_url(next_url):
-        raise ValueError("Unsafe redirect destination")
+        raise WebsiteRejection("UNSAFE_REDIRECT_BLOCKED", "Unsafe redirect destination")
 
     return urlunparse(destination._replace(fragment=""))
 
@@ -315,10 +335,12 @@ def _request_website_html(url: str, *, business_only: bool = False) -> FetchedPa
     deadline = time.monotonic() + MAX_REQUEST_DURATION
 
     if business_only and not is_candidate_business_website(url):
-        raise ValueError("Third-party website is not allowed")
+        raise WebsiteRejection(
+            "THIRD_PARTY_BLOCKED", "Third-party website is not allowed"
+        )
 
     if not is_safe_url(url):
-        raise ValueError("Unsafe website URL")
+        raise WebsiteRejection("UNSAFE_WEBSITE_BLOCKED", "Unsafe website URL")
 
     check_download_deadline(deadline)
 
@@ -336,7 +358,9 @@ def _request_website_html(url: str, *, business_only: bool = False) -> FetchedPa
 
                 if response.status_code in REDIRECT_STATUS_CODES:
                     if redirect_count >= MAX_REDIRECTS:
-                        raise ValueError("Maximum redirect limit exceeded")
+                        raise WebsiteRejection(
+                            "REDIRECT_LIMIT", "Maximum redirect limit exceeded"
+                        )
 
                     location = response.headers.get(
                         "location",
@@ -349,7 +373,10 @@ def _request_website_html(url: str, *, business_only: bool = False) -> FetchedPa
                     )
 
                     if business_only and not same_website(url, current_url):
-                        raise ValueError("Cross-site business redirect")
+                        raise WebsiteRejection(
+                            "CROSS_SITE_REDIRECT_BLOCKED",
+                            "Cross-site business redirect",
+                        )
 
                     check_download_deadline(deadline)
 
@@ -365,7 +392,7 @@ def _request_website_html(url: str, *, business_only: bool = False) -> FetchedPa
                         final_url=current_url,
                     )
 
-    raise ValueError("Maximum redirect limit exceeded")
+    raise WebsiteRejection("REDIRECT_LIMIT", "Maximum redirect limit exceeded")
 
 
 # =========================================================
@@ -386,11 +413,12 @@ def fetch_website_page(url: str, *, business_only: bool = False) -> FetchedPage 
         ValueError,
         ResponseTooLargeError,
     ) as error:
-        reason = (
-            f"HTTP_{error.response.status_code}"
-            if isinstance(error, httpx.HTTPStatusError)
-            else type(error).__name__
-        )
+        if isinstance(error, httpx.HTTPStatusError):
+            reason = f"HTTP_{error.response.status_code}"
+        elif isinstance(error, WebsiteRejection):
+            reason = error.reason
+        else:
+            reason = type(error).__name__
         record_website_failure(reason)
         logging.getLogger(__name__).warning("Website fetch failed (%s)", reason)
 
