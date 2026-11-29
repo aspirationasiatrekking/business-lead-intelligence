@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, ApiError, downloadExport, errorMessage } from '../api/client'
+import type { ExportFormat } from '../api/client'
+import type { Country, LocationPage, User } from '../api/types'
+import { sessionKey } from '../auth/session'
+
+const pageSize = 100
+
+export default function Exports({ user }: { user: User }) {
+  const [country, setCountry] = useState('')
+  const [city, setCity] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const lock = useRef(false)
+  const operation = useRef<AbortController | null>(null)
+  useEffect(() => () => operation.current?.abort(), [])
+  const client = useQueryClient()
+  const countries = useQuery({ queryKey: ['countries', user.id], queryFn: ({ signal }) => api<Country[]>('/api/v1/countries', { signal }) })
+  const params = new URLSearchParams({ country_code: country, limit: String(pageSize), offset: String(offset) })
+  const locations = useQuery({ queryKey: ['locations', user.id, country, offset], queryFn: ({ signal }) => api<LocationPage>(`/api/v1/locations?${params}`, { signal }), enabled: country !== '' })
+  const selected = locations.data?.items.find(l => l.city === city)
+  async function download(format: ExportFormat) {
+    if (!selected || lock.current) return
+    lock.current = true; setBusy(true); setError(''); setMessage('')
+    const controller = new AbortController(); operation.current = controller
+    try {
+      const blob = await downloadExport(country, selected.city, format, controller.signal)
+      if (controller.signal.aborted) return
+      // Never use an untrusted response filename as a path.
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url; a.download = `leads-${country}.${format}`
+      document.body.appendChild(a)
+      try { a.click(); setMessage('Download requested. Check your browser downloads.') } finally { a.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000) }
+    } catch (e) {
+      if (controller.signal.aborted) return
+      setError(errorMessage(e))
+      if (e instanceof ApiError && (e.status === 401 || e.code === 'password_change_required')) void client.invalidateQueries({ queryKey: sessionKey })
+    } finally { operation.current = null; lock.current = false; if (!controller.signal.aborted) setBusy(false) }
+  }
+  return <>
+    <header className="page-heading"><p className="eyebrow">Workspace / Exports</p><h1>Export center</h1><p className="muted">Download unique stored businesses by requested search location. No new Serper requests are made.</p></header>
+    <section className="panel feature-form"><h2>Select export location</h2>
+      {countries.isError && <p role="alert" className="error">{errorMessage(countries.error)} <button className="secondary" onClick={() => void countries.refetch()}>Retry</button></p>}
+      <label>Country<select disabled={busy || countries.isPending || countries.isError} value={country} onChange={e => { setCountry(e.target.value); setCity(''); setOffset(0); setMessage(''); setError('') }}><option value="">Select a country</option>{countries.data?.map(c => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
+      {country && <>
+        {locations.isPending ? <p role="status">Loading locations…</p> : locations.isError ? <p role="alert" className="error">{errorMessage(locations.error)} <button className="secondary" onClick={() => void locations.refetch()}>Retry</button></p> : <>
+          <label>City<select disabled={busy} value={city} onChange={e => { setCity(e.target.value); setMessage(''); setError('') }}><option value="">Select a stored city</option>{locations.data.items.map(l => <option key={l.city} value={l.city}>{l.city} ({l.business_count} businesses)</option>)}</select></label>
+          {locations.data.items.length === 0 && <p className="muted">No stored businesses on this page.</p>}
+          <div className="actions"><button className="secondary" disabled={busy || offset === 0} onClick={() => { setCity(''); setOffset(v => Math.max(0, v - pageSize)) }}>Previous cities</button><span className="small muted">Page {offset / pageSize + 1}</span><button className="secondary" disabled={busy || !locations.data.has_more || offset + pageSize > 100000} onClick={() => { setCity(''); setOffset(v => v + pageSize) }}>More cities</button></div>
+          <button className="secondary" disabled={busy || locations.isFetching} onClick={() => void locations.refetch()}>Refresh locations</button>
+        </>}
+      </>}
+      {selected && <p className="notice">{selected.business_count} unique stored businesses currently available in {selected.city}. Counts may change if jobs complete.</p>}
+      <div className="actions"><button className="primary" disabled={busy || !selected || locations.isError} onClick={() => void download('xlsx')}>Download Excel</button><button className="secondary" disabled={busy || !selected || locations.isError} onClick={() => void download('csv')}>Download CSV</button></div>
+      {busy && <p role="status">Preparing download…</p>}{error && <p role="alert" className="error">{error}</p>}{message && <p role="status" className="muted">{message}</p>}
+    </section>
+  </>
+}

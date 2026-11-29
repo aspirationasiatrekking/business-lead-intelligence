@@ -1,0 +1,54 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import Extractor from './Extractor'
+import type { User } from '../api/types'
+
+const user: User = { id: 'test-user', username: 'tester', display_name: 'Tester', role: 'employee', must_change_password: false }
+const jobId = 'c24751bb-fb45-4d39-a07a-5d12eaa4d547'
+const response = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+async function prepare(active: boolean, exists = true) {
+  const submissions: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    if (path === '/api/v1/countries') return response([{ code: 'NP', name: 'Nepal' }])
+    if (path === '/api/v1/searches/check') return response({ exists, active_job: active, refetch_allowed: exists && !active, latest_job: exists ? { id: jobId } : null })
+    if (path === '/api/v1/jobs') { submissions.push(JSON.parse(String(options.body))); return response({ id: jobId }) }
+    throw new Error(`Unexpected test request: ${path}`)
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  render(<QueryClientProvider client={client}><MemoryRouter><Routes><Route path="/" element={<Extractor user={user} />} /><Route path="/jobs/:jobId" element={<p>Job accepted</p>} /></Routes></MemoryRouter></QueryClientProvider>)
+  const actor = userEvent.setup()
+  await screen.findByRole('option', { name: 'Nepal (NP)' })
+  await actor.selectOptions(screen.getByLabelText('Country'), 'NP')
+  await actor.type(screen.getByLabelText('City'), 'Kathmandu')
+  await actor.type(screen.getByLabelText('Business search'), 'Travel agencies')
+  await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
+  return { actor, submissions }
+}
+
+describe('duplicate search flow', () => {
+  it('requires confirmation before a paid re-fetch', async () => {
+    const { actor, submissions } = await prepare(false)
+    const button = await screen.findByRole('button', { name: 'Confirm paid re-fetch' })
+    expect(submissions).toHaveLength(0)
+    await actor.click(button)
+    await screen.findByText('Job accepted')
+    expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 10, refetch: true }])
+  })
+  it('blocks re-fetch when a job is active', async () => {
+    const { submissions } = await prepare(true)
+    await screen.findByText('Search already running or queued')
+    expect(screen.queryByRole('button', { name: 'Confirm paid re-fetch' })).toBeNull()
+    expect(submissions).toHaveLength(0)
+  })
+  it('queues a new search with refetch false', async () => {
+    const { submissions } = await prepare(false, false)
+    await screen.findByText('Job accepted')
+    await waitFor(() => expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 10, refetch: false }]))
+  })
+})
