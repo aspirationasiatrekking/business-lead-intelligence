@@ -29,7 +29,13 @@ async function prepare(active: boolean, exists = true, submit = true) {
   await actor.type(screen.getByLabelText('Country'), 'Nep')
   await actor.click(await screen.findByRole('option', { name: 'Nepal (NP)' }))
   await actor.type(screen.getByLabelText('City'), 'Kathmandu')
-  await actor.type(screen.getByLabelText('Business search'), 'Travel agencies')
+  const search = screen.getByLabelText('Business search') as HTMLInputElement
+  expect(search.value).toBe('')
+  expect(search.autocomplete).toBe('off')
+  const maximum = screen.getByLabelText('Maximum results') as HTMLInputElement
+  expect(maximum.value).toBe('100')
+  expect(maximum.readOnly).toBe(true)
+  await actor.type(search, 'Travel agencies')
   if (submit) await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
   return { actor, submissions }
 }
@@ -41,7 +47,7 @@ describe('duplicate search flow', () => {
     expect(submissions).toHaveLength(0)
     await actor.click(button)
     await screen.findByText('Job accepted')
-    expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 10, refetch: true }])
+    expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 100, refetch: true }])
   })
   it('blocks re-fetch when a job is active', async () => {
     const { submissions } = await prepare(true)
@@ -52,7 +58,7 @@ describe('duplicate search flow', () => {
   it('queues a new search with refetch false', async () => {
     const { submissions } = await prepare(false, false)
     await screen.findByText('Job accepted')
-    await waitFor(() => expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 10, refetch: false }]))
+    await waitFor(() => expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 100, refetch: false }]))
   })
 })
 
@@ -83,6 +89,6 @@ describe('searchable locations', () => {
     await actor.type(city, 'Custom town')
     await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
     await screen.findByText('Job accepted')
-    expect(submissions).toEqual([{ country_code: 'NP', city: 'Custom town', query: 'Travel agencies', max_results: 10, refetch: false }])
+    expect(submissions).toEqual([{ country_code: 'NP', city: 'Custom town', query: 'Travel agencies', max_results: 100, refetch: false }])
   })
 })

@@ -11,7 +11,6 @@ export default function Extractor({ user }: { user: User }) {
   const [countryText, setCountryText] = useState('')
   const [city, setCity] = useState('')
   const [query, setQuery] = useState('')
-  const [maximum, setMaximum] = useState('10')
   const [pending, setPending] = useState<{ input: SearchInput; check: SearchCheck } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -43,9 +42,9 @@ export default function Extractor({ user }: { user: User }) {
   async function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (lock.current) return
-    const input = { country_code: country, city: city.trim(), query: query.trim(), max_results: Number(maximum) }
-    if (!countries.data?.some(c => c.code === country) || !input.city || !input.query || !Number.isInteger(input.max_results) || input.max_results < 1 || input.max_results > 100) {
-      setError('Select a country, enter a city and search, and choose 1–100 results.'); return
+    const input = { country_code: country, city: city.trim(), query: query.trim(), max_results: 100 }
+    if (!countries.data?.some(c => c.code === country) || !input.city || !input.query) {
+      setError('Select a country and enter a city and business search.'); return
     }
     lock.current = true; setBusy(true); setError(''); setPending(null)
     const controller = new AbortController(); operation.current = controller
@@ -74,8 +73,8 @@ export default function Extractor({ user }: { user: User }) {
           {country && cityOptions.isPending && <p className="small muted" role="status">Loading city suggestions… You can type a city.</p>}
           {country && cityOptions.isError && <p className="small muted">City suggestions unavailable. Enter a city manually. <button type="button" className="secondary" onClick={() => void cityOptions.refetch()}>Retry suggestions</button></p>}
           <p className="small muted">City suggestions: GeoNames (CC BY 4.0). Smaller towns can be entered manually.</p>
-          <label>Business search<input required maxLength={250} value={query} onChange={e => setQuery(e.target.value)} placeholder="Travel agencies" /></label>
-          <label>Maximum results<input required type="number" min={1} max={100} step={1} value={maximum} onChange={e => setMaximum(e.target.value)} /></label>
+          <label>Business search<input required maxLength={250} value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" placeholder="Enter business search…" /></label>
+          <label>Maximum results<input type="number" value={100} readOnly /></label>
           <p className="small muted">Paid requests are subject to worker limits. The actual number of businesses may be lower than requested.</p>
           <button className="primary" type="submit">{busy ? 'Checking search…' : 'Check and queue extraction'}</button>
         </fieldset>
