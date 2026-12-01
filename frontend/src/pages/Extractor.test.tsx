@@ -35,6 +35,7 @@ async function prepare(active: boolean, exists = true, submit = true) {
   const maximum = screen.getByLabelText('Maximum results') as HTMLInputElement
   expect(maximum.value).toBe('100')
   expect(maximum.readOnly).toBe(true)
+  expect(maximum.disabled).toBe(true)
   await actor.type(search, 'Travel agencies')
   if (submit) await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
   return { actor, submissions }
@@ -91,4 +92,29 @@ describe('searchable locations', () => {
     await screen.findByText('Job accepted')
     expect(submissions).toEqual([{ country_code: 'NP', city: 'Custom town', query: 'Travel agencies', max_results: 100, refetch: false }])
   })
+})
+
+
+it('shows a loader while city suggestions are pending and removes it when loaded', async () => {
+  let resolveCities: (value: Response) => void = () => { throw new Error('City request not started') }
+  const cityResponse = new Promise<Response>(resolve => { resolveCities = resolve })
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === '/api/v1/countries') return response([{ code: 'NP', name: 'Nepal' }])
+    if (path === '/api/v1/cities?country_code=NP') return cityResponse
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  render(<QueryClientProvider client={client}><MemoryRouter><Extractor user={user} /></MemoryRouter></QueryClientProvider>)
+  const actor = userEvent.setup()
+  const country = screen.getByLabelText('Country') as HTMLInputElement
+  await waitFor(() => expect(country.matches(':disabled')).toBe(false))
+  await actor.type(country, 'Nep')
+  await actor.click(await screen.findByRole('option', { name: 'Nepal (NP)' }))
+  await screen.findByText('Loading city suggestions…')
+  expect((screen.getByLabelText('City') as HTMLInputElement).matches(':disabled')).toBe(false)
+  resolveCities(response(['Kathmandu']))
+  await waitFor(() => expect(screen.queryByText('Loading city suggestions…')).toBeNull())
+  await actor.type(screen.getByLabelText('City'), 'Kath')
+  await screen.findByRole('option', { name: 'Kathmandu' })
 })

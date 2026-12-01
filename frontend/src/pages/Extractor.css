@@ -1,0 +1,31 @@
+.fixed-maximum:disabled {
+  background: #e5e7eb;
+  color: #526478;
+  border-color: #c6d2dd;
+  cursor: not-allowed;
+  opacity: 1;
+  -webkit-text-fill-color: #526478;
+}
+
+.city-loading {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  color: #526478;
+  font-size: .85rem;
+}
+.city-loading-spinner {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid #c6d2dd;
+  border-top-color: #126b6b;
+  border-radius: 50%;
+  animation: city-loading-spin .8s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes city-loading-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .city-loading-spinner { animation: none; }
+}

@@ -4,11 +4,12 @@ import { api, ApiError, downloadExport, errorMessage } from '../api/client'
 import type { ExportFormat } from '../api/client'
 import type { Country, LocationPage, User } from '../api/types'
 import { sessionKey } from '../auth/session'
+import SearchableSelect from '../components/SearchableSelect'
 
 const pageSize = 100
 
 export default function Exports({ user }: { user: User }) {
-  const [country, setCountry] = useState('')
+  const [countryText, setCountryText] = useState('')
   const [city, setCity] = useState('')
   const [offset, setOffset] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -19,6 +20,8 @@ export default function Exports({ user }: { user: User }) {
   useEffect(() => () => operation.current?.abort(), [])
   const client = useQueryClient()
   const countries = useQuery({ queryKey: ['countries', user.id], queryFn: ({ signal }) => api<Country[]>('/api/v1/countries', { signal }) })
+  const normalizedCountry = countryText.trim().toLowerCase()
+  const country = countries.data?.find(c => [c.code, c.name, `${c.name} (${c.code})`].some(value => value.toLowerCase() === normalizedCountry))?.code ?? ''
   const params = new URLSearchParams({ country_code: country, limit: String(pageSize), offset: String(offset) })
   const locations = useQuery({ queryKey: ['locations', user.id, country, offset], queryFn: ({ signal }) => api<LocationPage>(`/api/v1/locations?${params}`, { signal }), enabled: country !== '' })
   const selected = locations.data?.items.find(l => l.city === city)
@@ -45,7 +48,7 @@ export default function Exports({ user }: { user: User }) {
     <header className="page-heading"><p className="eyebrow">Workspace / Exports</p><h1>Export center</h1><p className="muted">Download unique stored businesses by requested search location. No new Serper requests are made.</p></header>
     <section className="panel feature-form"><h2>Select export location</h2>
       {countries.isError && <p role="alert" className="error">{errorMessage(countries.error)} <button className="secondary" onClick={() => void countries.refetch()}>Retry</button></p>}
-      <label>Country<select disabled={busy || countries.isPending || countries.isError} value={country} onChange={e => { setCountry(e.target.value); setCity(''); setOffset(0); setMessage(''); setError('') }}><option value="">Select a country</option>{countries.data?.map(c => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
+      <SearchableSelect label="Country" value={countryText} options={(countries.data ?? []).map(c => ({ value: c.code, label: `${c.name} (${c.code})` }))} disabled={busy || countries.isPending || countries.isError} onChange={value => { setCountryText(value); setCity(''); setOffset(0); setMessage(''); setError('') }} placeholder="Search countries…" />
       {country && <>
         {locations.isPending ? <p role="status">Loading locations…</p> : locations.isError ? <p role="alert" className="error">{errorMessage(locations.error)} <button className="secondary" onClick={() => void locations.refetch()}>Retry</button></p> : <>
           <label>City<select disabled={busy} value={city} onChange={e => { setCity(e.target.value); setMessage(''); setError('') }}><option value="">Select a stored city</option>{locations.data.items.map(l => <option key={l.city} value={l.city}>{l.city} ({l.business_count} businesses)</option>)}</select></label>

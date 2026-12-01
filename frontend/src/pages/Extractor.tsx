@@ -6,6 +6,7 @@ import { api, ApiError, errorMessage } from '../api/client'
 import type { Country, Job, SearchCheck, SearchInput, User } from '../api/types'
 import { sessionKey } from '../auth/session'
 import SearchableSelect from '../components/SearchableSelect'
+import './Extractor.css'
 
 export default function Extractor({ user }: { user: User }) {
   const [countryText, setCountryText] = useState('')
@@ -69,12 +70,12 @@ export default function Extractor({ user }: { user: User }) {
       <form className="form-stack" onSubmit={e => void check(e)}>
         <fieldset disabled={busy || pending !== null || countries.isPending || countries.isError} className="form-stack">
           <SearchableSelect label="Country" value={countryText} options={(countries.data ?? []).map(c => ({ value: c.code, label: `${c.name} (${c.code})` }))} onChange={value => { setCountryText(value); setCity('') }} placeholder="Search countries…" />
+          {country && cityOptions.isPending && cityOptions.isFetching ? <div className="city-loading" role="status" aria-live="polite"><span className="city-loading-spinner" aria-hidden="true" />Loading city suggestions…</div> : null}
           <SearchableSelect key={country} label="City" value={city} options={(cityOptions.data ?? []).map(name => ({ value: name, label: name }))} onChange={setCity} disabled={!country} allowCustom placeholder={country ? 'Search or enter a city…' : 'Select a country first'} />
-          {country && cityOptions.isPending && <p className="small muted" role="status">Loading city suggestions… You can type a city.</p>}
           {country && cityOptions.isError && <p className="small muted">City suggestions unavailable. Enter a city manually. <button type="button" className="secondary" onClick={() => void cityOptions.refetch()}>Retry suggestions</button></p>}
           <p className="small muted">City suggestions: GeoNames (CC BY 4.0). Smaller towns can be entered manually.</p>
           <label>Business search<input required maxLength={250} value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" placeholder="Enter business search…" /></label>
-          <label>Maximum results<input type="number" value={100} readOnly /></label>
+          <label>Maximum results<input type="number" value={100} readOnly disabled className="fixed-maximum" /></label>
           <p className="small muted">Paid requests are subject to worker limits. The actual number of businesses may be lower than requested.</p>
           <button className="primary" type="submit">{busy ? 'Checking search…' : 'Check and queue extraction'}</button>
         </fieldset>
