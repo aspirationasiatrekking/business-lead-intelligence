@@ -6,6 +6,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 
 from src.lead_intelligence.api.app import create_app
+from src.lead_intelligence.api.auth import require_user
 from src.lead_intelligence.api.dependencies import build_runtime_engine, get_session
 
 
@@ -90,6 +91,7 @@ def test_openapi_exposes_routes(client):
         "/health",
         "/ready",
         "/api/v1/countries",
+        "/api/v1/cities",
         "/api/v1/searches/check",
         "/api/v1/jobs",
         "/api/v1/jobs/{job_id}",
@@ -137,3 +139,23 @@ def test_runtime_engine_rejects_migration_credentials():
         with pytest.raises(RuntimeError, match="restricted runtime"):
             build_runtime_engine()
         create.assert_not_called()
+
+
+def test_cities_require_authentication(client):
+    origin = client.app.state.auth_config.origin
+    response = client.get(f"{origin}/api/v1/cities?country_code=NP")
+    assert response.status_code == 401
+
+
+def test_cities_return_country_specific_suggestions(client):
+    client.app.dependency_overrides[require_user] = lambda: None
+    response = client.get("/api/v1/cities?country_code=NP")
+    assert response.status_code == 200
+    assert "Kathmandu" in response.json()
+    assert "London" not in response.json()
+
+
+@pytest.mark.parametrize("query", ["", "?country_code=ZZ", "?country_code=NPL"])
+def test_cities_reject_invalid_country(client, query):
+    client.app.dependency_overrides[require_user] = lambda: None
+    assert client.get(f"/api/v1/cities{query}").status_code == 422

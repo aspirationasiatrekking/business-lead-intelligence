@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,6 +31,7 @@ from src.lead_intelligence.api.schemas import (
     ReadinessResponse,
 )
 from src.lead_intelligence.database.session import create_session_factory
+from src.lead_intelligence.utils.city_utils import get_city_options
 from src.lead_intelligence.utils.country_utils import get_country_options
 
 
@@ -96,6 +97,17 @@ def create_app(
     @application.get("/api/v1/countries", tags=["Reference data"])
     def countries() -> list[CountryResponse]:
         return [CountryResponse(**option) for option in get_country_options()]
+
+    @application.get(
+        "/api/v1/cities",
+        tags=["Reference data"],
+        dependencies=[Depends(require_user)],
+    )
+    def cities(country_code: str = Query(min_length=2, max_length=2)) -> list[str]:
+        try:
+            return get_city_options(country_code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid country code") from exc
 
     register_error_handlers(application)
     register_auth_errors(application)

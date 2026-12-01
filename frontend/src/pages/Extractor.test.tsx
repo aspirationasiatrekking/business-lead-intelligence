@@ -12,10 +12,12 @@ const jobId = 'c24751bb-fb45-4d39-a07a-5d12eaa4d547'
 const response = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-async function prepare(active: boolean, exists = true) {
+async function prepare(active: boolean, exists = true, submit = true) {
   const submissions: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
-    if (path === '/api/v1/countries') return response([{ code: 'NP', name: 'Nepal' }])
+    if (path === '/api/v1/countries') return response([{ code: 'NP', name: 'Nepal' }, { code: 'GB', name: 'United Kingdom' }])
+    if (path === '/api/v1/cities?country_code=NP') return response(['Kathmandu', 'Pokhara'])
+    if (path === '/api/v1/cities?country_code=GB') return response(['London'])
     if (path === '/api/v1/searches/check') return response({ exists, active_job: active, refetch_allowed: exists && !active, latest_job: exists ? { id: jobId } : null })
     if (path === '/api/v1/jobs') { submissions.push(JSON.parse(String(options.body))); return response({ id: jobId }) }
     throw new Error(`Unexpected test request: ${path}`)
@@ -23,11 +25,12 @@ async function prepare(active: boolean, exists = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   render(<QueryClientProvider client={client}><MemoryRouter><Routes><Route path="/" element={<Extractor user={user} />} /><Route path="/jobs/:jobId" element={<p>Job accepted</p>} /></Routes></MemoryRouter></QueryClientProvider>)
   const actor = userEvent.setup()
-  await screen.findByRole('option', { name: 'Nepal (NP)' })
-  await actor.selectOptions(screen.getByLabelText('Country'), 'NP')
+  await waitFor(() => expect((screen.getByLabelText('Country') as HTMLInputElement).matches(':disabled')).toBe(false))
+  await actor.type(screen.getByLabelText('Country'), 'Nep')
+  await actor.click(await screen.findByRole('option', { name: 'Nepal (NP)' }))
   await actor.type(screen.getByLabelText('City'), 'Kathmandu')
   await actor.type(screen.getByLabelText('Business search'), 'Travel agencies')
-  await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
+  if (submit) await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
   return { actor, submissions }
 }
 
@@ -50,5 +53,36 @@ describe('duplicate search flow', () => {
     const { submissions } = await prepare(false, false)
     await screen.findByText('Job accepted')
     await waitFor(() => expect(submissions).toEqual([{ country_code: 'NP', city: 'Kathmandu', query: 'Travel agencies', max_results: 10, refetch: false }]))
+  })
+})
+
+
+describe('searchable locations', () => {
+  it('filters city suggestions and resets the city when country changes', async () => {
+    const { actor, submissions } = await prepare(false, false, false)
+    const city = screen.getByLabelText('City') as HTMLInputElement
+    await actor.clear(city)
+    await actor.type(city, 'Pok')
+    await actor.click(await screen.findByRole('option', { name: 'Pokhara' }))
+    expect(city.value).toBe('Pokhara')
+    const country = screen.getByLabelText('Country')
+    await actor.clear(country)
+    await actor.type(country, 'GB')
+    await actor.keyboard('{ArrowDown}{Enter}')
+    const newCity = screen.getByLabelText('City') as HTMLInputElement
+    expect(newCity.value).toBe('')
+    await actor.type(newCity, 'Lon')
+    await actor.click(await screen.findByRole('option', { name: 'London' }))
+    expect(newCity.value).toBe('London')
+    expect(submissions).toHaveLength(0)
+  })
+  it('allows a custom city and submits the ISO country code', async () => {
+    const { actor, submissions } = await prepare(false, false, false)
+    const city = screen.getByLabelText('City')
+    await actor.clear(city)
+    await actor.type(city, 'Custom town')
+    await actor.click(screen.getByRole('button', { name: 'Check and queue extraction' }))
+    await screen.findByText('Job accepted')
+    expect(submissions).toEqual([{ country_code: 'NP', city: 'Custom town', query: 'Travel agencies', max_results: 10, refetch: false }])
   })
 })

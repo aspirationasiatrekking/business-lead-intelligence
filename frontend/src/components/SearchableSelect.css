@@ -1,0 +1,10 @@
+.searchable-select { display: grid; gap: .4rem; position: relative; min-width: 0; }
+.searchable-select-row { display: flex; gap: .4rem; align-items: stretch; }
+.searchable-select-row input { flex: 1; min-width: 0; }
+.searchable-select-row button { flex: none; }
+.searchable-select-popup { border: 1px solid currentColor; border-radius: .5rem; padding: .25rem; }
+.searchable-select-popup[hidden] { display: none; }
+.searchable-select-popup ul { list-style: none; padding: 0; margin: 0; max-height: 14rem; overflow-y: auto; }
+.searchable-select-popup li { padding: .5rem .65rem; cursor: pointer; border-radius: .25rem; overflow-wrap: anywhere; }
+.searchable-select-popup li:hover, .searchable-select-popup li[aria-selected='true'] { background: #dbeafe; color: #172554; }
+.searchable-select-popup p { margin: .4rem; }

@@ -5,9 +5,10 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, ApiError, errorMessage } from '../api/client'
 import type { Country, Job, SearchCheck, SearchInput, User } from '../api/types'
 import { sessionKey } from '../auth/session'
+import SearchableSelect from '../components/SearchableSelect'
 
 export default function Extractor({ user }: { user: User }) {
-  const [country, setCountry] = useState('')
+  const [countryText, setCountryText] = useState('')
   const [city, setCity] = useState('')
   const [query, setQuery] = useState('')
   const [maximum, setMaximum] = useState('10')
@@ -20,6 +21,15 @@ export default function Extractor({ user }: { user: User }) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const countries = useQuery({ queryKey: ['countries', user.id], queryFn: ({ signal }) => api<Country[]>('/api/v1/countries', { signal }) })
+
+  const normalizedCountry = countryText.trim().toLowerCase()
+  const country = countries.data?.find(c => [c.code, c.name, `${c.name} (${c.code})`].some(value => value.toLowerCase() === normalizedCountry))?.code ?? ''
+  const cityOptions = useQuery({
+    queryKey: ['cities', user.id, country],
+    queryFn: ({ signal }) => api<string[]>(`/api/v1/cities?country_code=${encodeURIComponent(country)}`, { signal }),
+    enabled: Boolean(country),
+    staleTime: 60 * 60 * 1000,
+  })
 
   async function submit(input: SearchInput, refetch: boolean, signal: AbortSignal) {
     const job = await api<Job>('/api/v1/jobs', { method: 'POST', body: { ...input, refetch }, signal })
@@ -59,8 +69,11 @@ export default function Extractor({ user }: { user: User }) {
       {countries.isError && <div role="alert" className="error">{errorMessage(countries.error)} <button className="secondary" onClick={() => void countries.refetch()}>Retry</button></div>}
       <form className="form-stack" onSubmit={e => void check(e)}>
         <fieldset disabled={busy || pending !== null || countries.isPending || countries.isError} className="form-stack">
-          <label>Country<select required value={country} onChange={e => setCountry(e.target.value)}><option value="">{countries.isPending ? 'Loading countries…' : 'Select a country'}</option>{countries.data?.map(c => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
-          <label>City<input required maxLength={100} value={city} onChange={e => setCity(e.target.value)} placeholder="Kathmandu" /></label>
+          <SearchableSelect label="Country" value={countryText} options={(countries.data ?? []).map(c => ({ value: c.code, label: `${c.name} (${c.code})` }))} onChange={value => { setCountryText(value); setCity('') }} placeholder="Search countries…" />
+          <SearchableSelect key={country} label="City" value={city} options={(cityOptions.data ?? []).map(name => ({ value: name, label: name }))} onChange={setCity} disabled={!country} allowCustom placeholder={country ? 'Search or enter a city…' : 'Select a country first'} />
+          {country && cityOptions.isPending && <p className="small muted" role="status">Loading city suggestions… You can type a city.</p>}
+          {country && cityOptions.isError && <p className="small muted">City suggestions unavailable. Enter a city manually. <button type="button" className="secondary" onClick={() => void cityOptions.refetch()}>Retry suggestions</button></p>}
+          <p className="small muted">City suggestions: GeoNames (CC BY 4.0). Smaller towns can be entered manually.</p>
           <label>Business search<input required maxLength={250} value={query} onChange={e => setQuery(e.target.value)} placeholder="Travel agencies" /></label>
           <label>Maximum results<input required type="number" min={1} max={100} step={1} value={maximum} onChange={e => setMaximum(e.target.value)} /></label>
           <p className="small muted">Paid requests are subject to worker limits. The actual number of businesses may be lower than requested.</p>
