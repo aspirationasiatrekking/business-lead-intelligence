@@ -9,6 +9,7 @@ from src.lead_intelligence.scrapers.website_scraper import (
     find_contact_pages,
     normalize_page_url,
 )
+from src.lead_intelligence.services.website_geography import enrich_website_geography
 from src.lead_intelligence.settings import ApplicationSettings
 from src.lead_intelligence.utils.country_utils import normalize_country_code
 from src.lead_intelligence.utils.website_policy import (
@@ -29,7 +30,13 @@ def fetch_contact_page(url: str):
 class ContactDiscoveryService:
     MAX_CONTACT_PAGES = 5
 
-    def __init__(self, settings: ApplicationSettings | None = None):
+    def __init__(
+        self,
+        settings: ApplicationSettings | None = None,
+        *,
+        enrich_geography: bool = False,
+    ):
+        self.enrich_geography = enrich_geography
         if settings is not None:
             self.MAX_CONTACT_PAGES = settings.max_contact_pages
 
@@ -91,6 +98,11 @@ class ContactDiscoveryService:
 
         homepage_url = homepage.final_url
         homepage_html = homepage.html
+
+        if self.enrich_geography:
+            enrich_website_geography(business, homepage_html, homepage_url)
+            if business.country_code is not None:
+                normalized_region = business.country_code
 
         website_emails = []
         website_phones = []

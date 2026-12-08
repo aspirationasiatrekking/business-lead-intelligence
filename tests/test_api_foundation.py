@@ -6,8 +6,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 
 from src.lead_intelligence.api.app import create_app
-from src.lead_intelligence.api.auth import require_user
+from src.lead_intelligence.api.auth import AuthConfig, require_user
 from src.lead_intelligence.api.dependencies import build_runtime_engine, get_session
+from src.lead_intelligence.api.production import ProductionConfig
 
 
 @pytest.fixture
@@ -20,7 +21,12 @@ def engine():
 
 @pytest.fixture
 def client(engine):
-    with TestClient(create_app(engine_factory=lambda: engine)) as client:
+    app = create_app(
+        engine_factory=lambda: engine,
+        auth_config=AuthConfig(),
+        production_config=ProductionConfig(),
+    )
+    with TestClient(app) as client:
         yield client
 
 
@@ -166,3 +172,16 @@ def test_cities_return_country_specific_suggestions(client):
 def test_cities_reject_invalid_country(client, query):
     client.app.dependency_overrides[require_user] = lambda: None
     assert client.get(f"/api/v1/cities{query}").status_code == 422
+
+
+def test_cities_authentication_is_independent_of_dev_environment(engine, monkeypatch):
+    monkeypatch.setenv("BLI_AUTH_DEV_HTTP", "1")
+    monkeypatch.setenv("BLI_AUTH_ORIGIN", "http://127.0.0.1:5173")
+    app = create_app(
+        engine_factory=lambda: engine,
+        auth_config=AuthConfig(),
+        production_config=ProductionConfig(),
+    )
+    with TestClient(app) as test_client:
+        response = test_client.get("https://localhost/api/v1/cities?country_code=NP")
+    assert response.status_code == 401

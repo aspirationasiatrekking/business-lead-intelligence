@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,14 +12,17 @@ from openpyxl import load_workbook
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
+from scripts.directory_verification_helpers import assert_export_additions
 from scripts.verify_database_pipeline import SimulatedPipeline, verify_permissions
 from src.lead_intelligence.auth.security import hash_password
 from src.lead_intelligence.database.engine import create_database_engine
 from src.lead_intelligence.database.exceptions import PersistenceConflictError
 from src.lead_intelligence.database.models import (
     BusinessRecord,
+    ProcessingFailureRecord,
     SearchJobRecord,
     SearchQueryRecord,
+    SearchResultRecord,
     UserRecord,
 )
 from src.lead_intelligence.database.repositories.directory import DirectoryRepository
@@ -56,13 +60,55 @@ class FakeSearch(SimulatedPipeline):
         return super().run(request)
 
 
-def verify(engine, factory, marker):
+def directory_history(session):
+    """Capture actual CATO query/job/result rows for rollback comparison."""
+    query_ids = select(SearchQueryRecord.id).where(
+        SearchQueryRecord.directory_url == CATO_DIRECTORY
+    )
+    job_ids = select(SearchJobRecord.id).where(SearchJobRecord.query_id.in_(query_ids))
+    statements = (
+        select(SearchQueryRecord.__table__)
+        .where(SearchQueryRecord.id.in_(query_ids))
+        .order_by(SearchQueryRecord.id),
+        select(SearchJobRecord.__table__)
+        .where(SearchJobRecord.id.in_(job_ids))
+        .order_by(SearchJobRecord.id),
+        select(SearchResultRecord.__table__)
+        .where(SearchResultRecord.job_id.in_(job_ids))
+        .order_by(SearchResultRecord.id),
+        select(ProcessingFailureRecord.__table__)
+        .where(ProcessingFailureRecord.job_id.in_(job_ids))
+        .order_by(ProcessingFailureRecord.id),
+    )
+    return tuple(session.execute(statement).all() for statement in statements)
+
+
+def directory_export_rows(session, file_format):
+    """Read a temporary export in memory, including its header."""
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / f"leads.{file_format}"
+        count = export_filtered(
+            session, str(path), file_format=file_format, directory_url=CATO_DIRECTORY
+        )
+        if file_format == "csv":
+            with path.open(encoding="utf-8-sig", newline="") as file:
+                rows = [tuple(row) for row in csv.reader(file)]
+        else:
+            workbook = load_workbook(path, read_only=True)
+            try:
+                rows = list(workbook.active.values)
+            finally:
+                workbook.close()
+        assert len(rows) == count + 1
+        return rows
+
+
+def verify(engine, factory, marker, baseline_exports):
     request = DirectoryRequest(CATO_DIRECTORY, 2)
     search = SearchRequest("NP", f"BLI integration {marker}", "first query", 2)
     with factory.begin() as session:
-        assert DirectoryRepository(session).find_query(request) is None, (
-            "Use a development database without existing CATO history"
-        )
+        repository = DirectoryRepository(session)
+        existing = repository.find_query(request)
         user = UserRecord(
             username=f"bli-{marker}",
             display_name="Synthetic integration user",
@@ -73,7 +119,8 @@ def verify(engine, factory, marker):
         )
         session.add(user)
         session.flush()
-        directory = DirectoryRepository(session).submit(request)
+        # Existing history is legitimate. The repository still rejects active jobs.
+        directory = repository.submit(request, refetch=existing is not None)
         directory.created_by = user.id
         directory_id = directory.id
         search_job = SearchRepository(session).submit(search)
@@ -94,9 +141,9 @@ def verify(engine, factory, marker):
         businesses = [
             Business(
                 name=f"BLI {marker} directory {index}",
-                website=f"https://directory-{marker}.example.com/{index}",
+                website=f"https://directory-{marker}-{index}.example.com",
                 source_urls=[CATO_DIRECTORY],
-                emails=[f"contact{index}@example.com"],
+                emails=[f"contact-{marker}-{index}@example.com"],
                 extraction_status=ExtractionStatus.SUCCESS,
             )
             for index in range(2)
@@ -120,32 +167,10 @@ def verify(engine, factory, marker):
         assert directory.search_metrics["unique_persisted"] == 2
         assert session.get(SearchJobRecord, search_id).status == "completed"
         assert len(load_location_businesses(session, "NP", search.city)) == 1
-        with TemporaryDirectory() as folder:
-            for file_format in ("csv", "xlsx"):
-                path = Path(folder) / f"leads.{file_format}"
-                assert (
-                    export_filtered(
-                        session,
-                        str(path),
-                        file_format=file_format,
-                        directory_url=CATO_DIRECTORY,
-                    )
-                    == 2
-                )
-                if file_format == "csv":
-                    with path.open(encoding="utf-8-sig", newline="") as file:
-                        rows = list(csv.reader(file))
-                else:
-                    workbook = load_workbook(path, read_only=True)
-                    try:
-                        rows = list(workbook.active.values)
-                    finally:
-                        workbook.close()
-                assert len(rows) == 3
-                assert {row[0] for row in rows[1:]} == {
-                    f"BLI {marker} directory 0",
-                    f"BLI {marker} directory 1",
-                }
+        expected_names = {f"BLI {marker} directory {index}" for index in range(2)}
+        for file_format, before in baseline_exports.items():
+            after = directory_export_rows(session, file_format)
+            assert_export_additions(before, after, expected_names)
     # Existing eligible-user rule is still enforced before directory network I/O.
     with factory.begin() as session:
         retry = DirectoryRepository(session).submit(request, refetch=True)
@@ -183,15 +208,27 @@ def main():
                     expire_on_commit=False,
                     join_transaction_mode="create_savepoint",
                 )
-                verify(engine, factory, marker)
+                with factory() as session:
+                    baseline_history = directory_history(session)
+                    baseline_exports = {
+                        fmt: directory_export_rows(session, fmt)
+                        for fmt in ("csv", "xlsx")
+                    }
+                verify(engine, factory, marker, baseline_exports)
             finally:
                 outer.rollback()
+        with sessionmaker(bind=engine)() as session:
+            assert directory_history(session) == baseline_history
+            for fmt, before in baseline_exports.items():
+                after = directory_export_rows(session, fmt)
+                assert before[0] == after[0]
+                assert Counter(before[1:]) == Counter(after[1:])
         with engine.connect() as connection:
             assert (
                 connection.scalar(
                     select(func.count())
                     .select_from(SearchQueryRecord)
-                    .where(SearchQueryRecord.directory_url == CATO_DIRECTORY)
+                    .where(SearchQueryRecord.city == f"BLI integration {marker}")
                 )
                 == 0
             )
@@ -211,6 +248,7 @@ def main():
                 )
                 == 0
             )
+        print("PASS: existing CATO history and exported records unchanged")
         print("ALL DIRECTORY INTEGRATION SMOKE CHECKS PASSED (rolled back)")
     finally:
         engine.dispose()

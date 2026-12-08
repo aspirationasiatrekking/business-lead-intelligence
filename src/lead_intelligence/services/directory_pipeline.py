@@ -96,7 +96,7 @@ def extract_directory(
         failures = []
         try:
             with locks[host(candidate.website)]:
-                ContactDiscoveryService().discover(business)
+                ContactDiscoveryService(enrich_geography=True).discover(business)
         except Exception as exc:
             business = original()
             business.extraction_status = ExtractionStatus.FAILED
