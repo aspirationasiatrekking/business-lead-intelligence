@@ -81,6 +81,7 @@ class GuardedJobRunner(WorkerJobRunner):
     """Check worker ownership before entering the atomic result transaction."""
 
     connection_check: Callable[[], None] | None = None
+    directory_workers: int = 1
 
     def _progress_callback(
         self, job_id: UUID, *, check_every_event: bool = False
@@ -130,6 +131,7 @@ class GuardedJobRunner(WorkerJobRunner):
             result = extract_directory(
                 request.directory_url,
                 limit=request.max_results,
+                contact_workers=self.directory_workers,
                 on_progress=self._progress_callback(job_id, check_every_event=True),
             )
         self.connection_check()

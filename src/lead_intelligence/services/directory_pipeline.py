@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Lock
 from urllib.parse import urlsplit
@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from src.lead_intelligence.models.business import Business
 from src.lead_intelligence.models.extraction_status import ExtractionStatus
 from src.lead_intelligence.models.pipeline_progress import PipelineProgress
+from src.lead_intelligence.search.request_guard import guard_serper_requests
 from src.lead_intelligence.services.contact_discovery import ContactDiscoveryService
 from src.lead_intelligence.services.lead_scoring import LeadScoringService
 from src.lead_intelligence.services.live_directory import discover_live_directory
@@ -70,8 +71,12 @@ def extract_directory(
                 )
             )
 
+    def deny_provider():
+        raise RuntimeError("Directory jobs cannot use Serper")
+
     emit("searching", [])
-    listing = discover_live_directory(url, limit=limit)
+    with guard_serper_requests(deny_provider):
+        listing = discover_live_directory(url, limit=limit)
     locks = {}
 
     def host(website: str) -> str:
@@ -83,6 +88,11 @@ def extract_directory(
         locks.setdefault(host(candidate.website), Lock())
 
     def process(item):
+        # ContextVars do not automatically propagate to executor threads.
+        with guard_serper_requests(deny_provider):
+            return enrich(item)
+
+    def enrich(item):
         index, candidate = item
 
         def original():
@@ -117,9 +127,33 @@ def extract_directory(
             emit("processing", results, total)
     else:
         with ThreadPoolExecutor(max_workers=contact_workers) as executor:
-            for result in executor.map(process, enumerate(listing.candidates)):
-                results.append(result)
-                emit("processing", results, total)
+            items = iter(enumerate(listing.candidates))
+            futures = {}
+            ordered = {}
+
+            def submit_next():
+                item = next(items, None)
+                if item is not None:
+                    futures[executor.submit(process, item)] = item[0]
+
+            try:
+                for _ in range(contact_workers):
+                    submit_next()
+                while futures:
+                    finished, _ = wait(futures, return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        index = futures.pop(future)
+                        result = future.result()
+                        ordered[index] = result
+                        results.append(result)
+                        emit("processing", results, total)
+                    # No new work if a progress/ownership check failed.
+                    for _ in finished:
+                        submit_next()
+            finally:
+                for future in futures:
+                    future.cancel()
+            results = [ordered[index] for index in range(total)]
     emit("completed", results, total)
     return DirectoryExtraction(
         listing.total_count,

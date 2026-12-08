@@ -28,6 +28,10 @@ from src.lead_intelligence.database.models import (
 from src.lead_intelligence.database.repositories.directory import DirectoryRepository
 from src.lead_intelligence.database.repositories.search import SearchRepository
 from src.lead_intelligence.database.services.directory_export import export_filtered
+from src.lead_intelligence.database.services.directory_geography_repair import (
+    apply_proposal,
+    proposal,
+)
 from src.lead_intelligence.database.services.guarded_worker import (
     GuardedJobRunner,
     run_guarded_worker,
@@ -128,8 +132,10 @@ def verify(engine, factory, marker, baseline_exports, directory_url=CATO_DIRECTO
         search_id = search_job.id
         owner_id = user.id
     runner = GuardedJobRunner(factory, pipeline=FakeSearch(marker))
+    runner.directory_workers = 2
 
-    def simulated_directory(url, *, limit, on_progress):
+    def simulated_directory(url, *, limit, contact_workers, on_progress):
+        assert contact_workers == 2
         assert url == directory_url and limit == 2
         try:
             before_serper_request()
@@ -148,6 +154,12 @@ def verify(engine, factory, marker, baseline_exports, directory_url=CATO_DIRECTO
             )
             for index in range(2)
         ]
+        # A synthetic malformed address exercises controlled repair below.
+        businesses[0].address = "123 Example Road, Sydney NSW 2000"
+        businesses[0].city = "123 Example Road"
+        businesses[0].state = "Sydney"
+        businesses[0].country_code = "AU"
+        businesses[0].country = "Australia"
         for business in businesses:
             LeadScoringService().evaluate_business(business)
         on_progress(PipelineProgress("completed", processed=2, total=2))
@@ -171,6 +183,25 @@ def verify(engine, factory, marker, baseline_exports, directory_url=CATO_DIRECTO
         for file_format, before in baseline_exports.items():
             after = directory_export_rows(session, file_format, directory_url)
             assert_export_additions(before, after, expected_names)
+    # Only the marker-owned test record is repaired, inside the outer rollback.
+    with factory.begin() as session:
+        record = session.scalars(
+            select(BusinessRecord)
+            .where(BusinessRecord.name == f"BLI {marker} directory 0")
+            .with_for_update()
+        ).one()
+        report = proposal(record, directory_url)
+        assert report is not None
+        assert (record.city, record.state) == ("123 Example Road", "Sydney")
+        original_id, score = record.id, record.lead_score
+        apply_proposal(record, report, report["approval_token"])
+        session.flush()
+        session.refresh(record)
+        assert record.id == original_id and record.lead_score == score
+        assert (record.city, record.state) == ("Sydney", "New South Wales")
+        assert record.country_code == "AU"
+        assert proposal(record, directory_url) is None
+    print("PASS: approved synthetic city/state correction (rollback only)")
     # Existing eligible-user rule is still enforced before directory network I/O.
     with factory.begin() as session:
         retry = DirectoryRepository(session).submit(request, refetch=True)

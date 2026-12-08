@@ -26,6 +26,7 @@ MODULE = "src.lead_intelligence.database.services.guarded_worker"
 def test_directory_worker_dispatch_and_guard():
     runner = GuardedJobRunner(MagicMock(), pipeline=MagicMock())
     runner.connection_check = MagicMock()
+    runner.directory_workers = 3
     request = DirectoryRequest(CATO_DIRECTORY, 5)
     result = MagicMock()
     job_id = uuid4()
@@ -33,6 +34,7 @@ def test_directory_worker_dispatch_and_guard():
     def extract(*args, **kwargs):
         assert args == (CATO_DIRECTORY,)
         assert kwargs["limit"] == 5
+        assert kwargs["contact_workers"] == 3
         with pytest.raises(RuntimeError, match="cannot use Serper"):
             before_serper_request()
         return result
