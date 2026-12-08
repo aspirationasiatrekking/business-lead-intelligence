@@ -1,0 +1,91 @@
+"""Local directory enrichment; independent of Serper and persistent jobs."""
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import Lock
+from urllib.parse import urlsplit
+
+from src.lead_intelligence.models.business import Business
+from src.lead_intelligence.models.extraction_status import ExtractionStatus
+from src.lead_intelligence.services.contact_discovery import ContactDiscoveryService
+from src.lead_intelligence.services.lead_scoring import LeadScoringService
+from src.lead_intelligence.services.live_directory import discover_live_directory
+
+
+@dataclass(slots=True)
+class DirectoryExtraction:
+    total_count: int
+    parsed_count: int
+    businesses: list[Business]
+    processing_failures: list[tuple[int, str, str]]
+
+    def summary(self) -> dict:
+        return {
+            "total_count": self.total_count,
+            "parsed_count": self.parsed_count,
+            "business_count": len(self.businesses),
+            "businesses_with_email": sum(bool(b.emails) for b in self.businesses),
+            "businesses_with_phone": sum(
+                bool(b.phone_numbers) for b in self.businesses
+            ),
+            "extraction_counts": dict(
+                Counter(b.extraction_status.value for b in self.businesses)
+            ),
+            "processing_failures": self.processing_failures,
+        }
+
+
+def extract_directory(
+    url: str, *, limit: int = 5, contact_workers: int = 1
+) -> DirectoryExtraction:
+    """Enrich reviewed directory candidates without assuming their geography."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Limit must be between 1 and 100")
+    if type(contact_workers) is not int or not 1 <= contact_workers <= 5:
+        raise ValueError("Contact workers must be between 1 and 5")
+    listing = discover_live_directory(url, limit=limit)
+    locks = {}
+
+    def host(website: str) -> str:
+        return (
+            (urlsplit(website).hostname or "").lower().rstrip(".").removeprefix("www.")
+        )
+
+    for candidate in listing.candidates:
+        locks.setdefault(host(candidate.website), Lock())
+
+    def process(item):
+        index, candidate = item
+
+        def original():
+            return Business(
+                name=candidate.name,
+                website=candidate.website,
+                source_urls=[candidate.source_url],
+            )
+
+        business = original()
+        failures = []
+        try:
+            with locks[host(candidate.website)]:
+                ContactDiscoveryService().discover(business)
+        except Exception as exc:
+            business = original()
+            business.extraction_status = ExtractionStatus.FAILED
+            failures.append((index, "contact_discovery", type(exc).__name__))
+        try:
+            LeadScoringService().evaluate_business(business)
+        except Exception as exc:
+            business.invalidate_score()
+            failures.append((index, "scoring", type(exc).__name__))
+        return business, failures
+
+    with ThreadPoolExecutor(max_workers=contact_workers) as executor:
+        results = list(executor.map(process, enumerate(listing.candidates)))
+    return DirectoryExtraction(
+        listing.total_count,
+        listing.parsed_count,
+        [business for business, _ in results],
+        [failure for _, failures in results for failure in failures],
+    )
