@@ -1,7 +1,77 @@
-from dataclasses import dataclass
+"""Exact, operator-reviewed directory allowlist shared by API and worker."""
 
-# Keep the accepted URLs aligned with the reviewed live adapter.
+import json
+import os
+import re
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
 CATO_DIRECTORY = "https://www.cato.travel/our-members"
+CONFIG_NAME = "BLI_HTML_DIRECTORIES"
+MAX_HTML_DIRECTORIES = 20
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+_PATH = re.compile(r"/[A-Za-z0-9_./~-]*", re.ASCII)
+# Only simple descendant selectors ending in a named/classed anchor. The
+# operator must review that anchor text is a company name and href its site.
+_SELECTOR = re.compile(
+    r"(?:[a-zA-Z][a-zA-Z0-9_-]*(?:[.#][a-zA-Z_][a-zA-Z0-9_-]*)? "
+    r"|[.#][a-zA-Z_][a-zA-Z0-9_-]* ){0,3}"
+    r"a[.#][a-zA-Z_][a-zA-Z0-9_-]*",
+    re.ASCII,
+)
+
+
+def validate_html_directory_url(url: str) -> str:
+    """Strict URL syntax only; the secure transport independently checks DNS."""
+    if not isinstance(url, str) or not 9 <= len(url) <= 2048:
+        raise ValueError("Invalid reviewed directory URL")
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    labels = host.split(".")
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != host
+        or len(host) > 253
+        or len(labels) < 2
+        or not all(_HOST_LABEL.fullmatch(label) for label in labels)
+        or not labels[-1].isalpha()
+        or host.endswith((".local", ".internal", ".localhost", ".test", ".onion"))
+        or not _PATH.fullmatch(parsed.path)
+        or parsed.path == "/"
+        or "//" in parsed.path
+        or any(part in (".", "..") for part in parsed.path.split("/"))
+        or url != f"https://{host}{parsed.path}"
+    ):
+        raise ValueError("Invalid reviewed directory URL")
+    return url
+
+
+def html_directory_registry() -> dict[str, str]:
+    """Return reviewed HTML URLs and selectors; malformed config fails closed."""
+    raw = os.getenv(CONFIG_NAME, "{}")
+    if len(raw) > 50000:
+        raise ValueError("Directory registry is too large")
+    try:
+        registry = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Invalid directory registry") from exc
+    if not isinstance(registry, dict) or len(registry) > MAX_HTML_DIRECTORIES:
+        raise ValueError("Invalid directory registry")
+    for url, selector in registry.items():
+        validate_html_directory_url(url)
+        if url.rstrip("/") == CATO_DIRECTORY:
+            raise ValueError("CATO adapter cannot be overridden")
+        if (
+            not isinstance(selector, str)
+            or len(selector) > 200
+            or not _SELECTOR.fullmatch(selector)
+        ):
+            raise ValueError("Invalid reviewed member-link selector")
+    return registry
+
+
+def approved_directory_urls() -> tuple[str, ...]:
+    return (CATO_DIRECTORY, *sorted(html_directory_registry()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,8 +83,10 @@ class DirectoryRequest:
         if not isinstance(self.directory_url, str):
             raise ValueError("Directory URL must be a string")
         url = self.directory_url.strip()
-        if url not in (CATO_DIRECTORY, CATO_DIRECTORY + "/"):
-            raise ValueError("Unsupported directory URL; only CATO is supported")
+        if url == CATO_DIRECTORY + "/":
+            url = CATO_DIRECTORY
+        if url not in approved_directory_urls():
+            raise ValueError("Unsupported directory URL; operator review required")
         if type(self.max_results) is not int or not 1 <= self.max_results <= 100:
             raise ValueError("Max results must be between 1 and 100")
-        object.__setattr__(self, "directory_url", CATO_DIRECTORY)
+        object.__setattr__(self, "directory_url", url)

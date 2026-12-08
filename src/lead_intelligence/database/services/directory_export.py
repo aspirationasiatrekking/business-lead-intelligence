@@ -17,6 +17,7 @@ from src.lead_intelligence.database.validation import validate_business_city
 from src.lead_intelligence.exporters.csv_exporter import export_businesses_to_csv
 from src.lead_intelligence.exporters.excel_exporter import export_businesses_to_excel
 from src.lead_intelligence.models.directory_request import DirectoryRequest
+from src.lead_intelligence.services.contact_relevance import prioritize_website_emails
 from src.lead_intelligence.utils.country_utils import validate_country_code
 
 
@@ -102,6 +103,11 @@ def export_filtered(session: Session, path: str, *, file_format: str, **filters)
     if len(records) > MAX_EXPORT_ROWS:
         raise PersistenceValidationError("Export exceeds maximum size.")
     businesses = [complete_record_to_business(record) for record in records]
+    if filters.get("directory_url") is not None:
+        for business in businesses:
+            business.emails = prioritize_website_emails(
+                business.website, business.emails
+            )
     exporter = (
         export_businesses_to_csv if file_format == "csv" else export_businesses_to_excel
     )

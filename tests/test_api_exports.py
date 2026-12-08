@@ -126,3 +126,19 @@ def test_export_limit_cleanup(api):
         response = client.get("/api/v1/exports?country_code=NP&city=Kathmandu")
     assert response.status_code == 422
     assert not paths[0].parent.exists()
+
+
+def test_directory_list_counts_approved_sources(api, monkeypatch):
+    client, session = api
+    cato = "https://www.cato.travel/our-members"
+    other = "https://association.example.org/members"
+    monkeypatch.setenv("BLI_HTML_DIRECTORIES", '{"' + other + '": "a.member"}')
+    session.execute.return_value.all.return_value = [(cato, 5)]
+    response = client.get("/api/v1/directories")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"directory_url": cato, "business_count": 5},
+        {"directory_url": other, "business_count": 0},
+    ]
+    statement = session.execute.call_args.args[0]
+    assert "GROUP BY" in str(statement.compile(dialect=postgresql.dialect()))

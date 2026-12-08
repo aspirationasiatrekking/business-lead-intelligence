@@ -60,10 +60,10 @@ class FakeSearch(SimulatedPipeline):
         return super().run(request)
 
 
-def directory_history(session):
-    """Capture actual CATO query/job/result rows for rollback comparison."""
+def directory_history(session, directory_url=CATO_DIRECTORY):
+    """Capture actual directory query/job/result rows for rollback comparison."""
     query_ids = select(SearchQueryRecord.id).where(
-        SearchQueryRecord.directory_url == CATO_DIRECTORY
+        SearchQueryRecord.directory_url == directory_url
     )
     job_ids = select(SearchJobRecord.id).where(SearchJobRecord.query_id.in_(query_ids))
     statements = (
@@ -83,12 +83,12 @@ def directory_history(session):
     return tuple(session.execute(statement).all() for statement in statements)
 
 
-def directory_export_rows(session, file_format):
+def directory_export_rows(session, file_format, directory_url=CATO_DIRECTORY):
     """Read a temporary export in memory, including its header."""
     with TemporaryDirectory() as folder:
         path = Path(folder) / f"leads.{file_format}"
         count = export_filtered(
-            session, str(path), file_format=file_format, directory_url=CATO_DIRECTORY
+            session, str(path), file_format=file_format, directory_url=directory_url
         )
         if file_format == "csv":
             with path.open(encoding="utf-8-sig", newline="") as file:
@@ -103,8 +103,8 @@ def directory_export_rows(session, file_format):
         return rows
 
 
-def verify(engine, factory, marker, baseline_exports):
-    request = DirectoryRequest(CATO_DIRECTORY, 2)
+def verify(engine, factory, marker, baseline_exports, directory_url=CATO_DIRECTORY):
+    request = DirectoryRequest(directory_url, 2)
     search = SearchRequest("NP", f"BLI integration {marker}", "first query", 2)
     with factory.begin() as session:
         repository = DirectoryRepository(session)
@@ -130,7 +130,7 @@ def verify(engine, factory, marker, baseline_exports):
     runner = GuardedJobRunner(factory, pipeline=FakeSearch(marker))
 
     def simulated_directory(url, *, limit, on_progress):
-        assert url == CATO_DIRECTORY and limit == 2
+        assert url == directory_url and limit == 2
         try:
             before_serper_request()
         except RuntimeError as exc:
@@ -142,7 +142,7 @@ def verify(engine, factory, marker, baseline_exports):
             Business(
                 name=f"BLI {marker} directory {index}",
                 website=f"https://directory-{marker}-{index}.example.com",
-                source_urls=[CATO_DIRECTORY],
+                source_urls=[directory_url],
                 emails=[f"contact-{marker}-{index}@example.com"],
                 extraction_status=ExtractionStatus.SUCCESS,
             )
@@ -169,7 +169,7 @@ def verify(engine, factory, marker, baseline_exports):
         assert len(load_location_businesses(session, "NP", search.city)) == 1
         expected_names = {f"BLI {marker} directory {index}" for index in range(2)}
         for file_format, before in baseline_exports.items():
-            after = directory_export_rows(session, file_format)
+            after = directory_export_rows(session, file_format, directory_url)
             assert_export_additions(before, after, expected_names)
     # Existing eligible-user rule is still enforced before directory network I/O.
     with factory.begin() as session:
@@ -191,7 +191,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--development", action="store_true", required=True)
     parser.add_argument("--confirm-workers-stopped", action="store_true", required=True)
-    parser.parse_args()
+    parser.add_argument("--directory-url", default=CATO_DIRECTORY)
+    args = parser.parse_args()
+    directory_url = DirectoryRequest(args.directory_url).directory_url
     if not __debug__:
         raise RuntimeError("Run without Python optimization")
     marker = uuid4().hex
@@ -209,18 +211,18 @@ def main():
                     join_transaction_mode="create_savepoint",
                 )
                 with factory() as session:
-                    baseline_history = directory_history(session)
+                    baseline_history = directory_history(session, directory_url)
                     baseline_exports = {
-                        fmt: directory_export_rows(session, fmt)
+                        fmt: directory_export_rows(session, fmt, directory_url)
                         for fmt in ("csv", "xlsx")
                     }
-                verify(engine, factory, marker, baseline_exports)
+                verify(engine, factory, marker, baseline_exports, directory_url)
             finally:
                 outer.rollback()
         with sessionmaker(bind=engine)() as session:
-            assert directory_history(session) == baseline_history
+            assert directory_history(session, directory_url) == baseline_history
             for fmt, before in baseline_exports.items():
-                after = directory_export_rows(session, fmt)
+                after = directory_export_rows(session, fmt, directory_url)
                 assert before[0] == after[0]
                 assert Counter(before[1:]) == Counter(after[1:])
         with engine.connect() as connection:
@@ -248,7 +250,7 @@ def main():
                 )
                 == 0
             )
-        print("PASS: existing CATO history and exported records unchanged")
+        print("PASS: existing directory history and exported records unchanged")
         print("ALL DIRECTORY INTEGRATION SMOKE CHECKS PASSED (rolled back)")
     finally:
         engine.dispose()

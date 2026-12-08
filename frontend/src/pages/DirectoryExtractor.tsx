@@ -21,6 +21,8 @@ export default function DirectoryExtractor({ user }: { user: User }) {
   const navigate = useNavigate()
   const capability = useQuery({ queryKey: ['directory-capability', user.id], queryFn: ({ signal }) => api<{ enabled: boolean }>('/api/v1/directories/capability', { signal }) })
 
+  const directories = useQuery({ queryKey: ['directories', user.id], queryFn: ({ signal }) => api<{ directory_url: string; business_count: number }[]>('/api/v1/directories', { signal }), enabled: capability.data?.enabled === true })
+
   async function execute(input: Input, refetch: boolean) {
     if (operation.current || !capability.data?.enabled) return
     const controller = new AbortController(); operation.current = controller
@@ -44,7 +46,8 @@ export default function DirectoryExtractor({ user }: { user: User }) {
   function check(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const normalized = url.trim()
-    if (![CATO, `${CATO}/`].includes(normalized) || !Number.isInteger(limit) || limit < 1 || limit > 100) { setError('Enter the supported CATO directory and a limit from 1 to 100.'); return }
+    if (!normalized.startsWith('https://') || !Number.isInteger(limit) || limit < 1 || limit > 100) { setError('Enter an approved HTTPS directory and a limit from 1 to 100.'); return }
+    if (directories.data && !directories.data.some(row => row.directory_url === normalized || (row.directory_url === CATO && normalized === `${CATO}/`))) { setError('This directory requires operator review before extraction.'); return }
     void execute({ directory_url: normalized, max_results: limit }, false)
   }
   return <>
@@ -55,8 +58,9 @@ export default function DirectoryExtractor({ user }: { user: User }) {
       {capability.data && !capability.data.enabled && <p className="notice">Directory extraction is disabled until the administrator enables it.</p>}
       <form className="form-stack" onSubmit={check}>
         <fieldset className="form-stack" disabled={busy || pending !== null || !capability.data?.enabled}>
-          <label>Directory URL<input type="url" maxLength={2048} required value={url} onChange={e => setUrl(e.target.value)} /></label>
-          <p className="small muted">Only the reviewed CATO member directory is supported.</p>
+          <label>Directory URL<input type="url" list="approved-directories" maxLength={2048} required value={url} onChange={e => setUrl(e.target.value)} /></label>
+          <datalist id="approved-directories">{directories.data?.map(row => <option key={row.directory_url} value={row.directory_url} />)}</datalist>
+          <p className="small muted">Only operator-reviewed directories are supported. New websites must be approved before extraction.</p>
           <label>Maximum directory results<input type="number" min={1} max={100} required value={limit} onChange={e => setLimit(Number(e.target.value))} /></label>
           <button className="primary" type="submit">{busy ? 'Checking directory…' : 'Check and queue directory extraction'}</button>
         </fieldset>

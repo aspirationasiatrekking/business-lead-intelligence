@@ -15,11 +15,10 @@ from src.lead_intelligence.database.models import (
 )
 from src.lead_intelligence.database.services.directory_export import (
     actual_locations_statement,
-    eligible_ids,
     export_filtered,
 )
 from src.lead_intelligence.database.services.location_export import export_location
-from src.lead_intelligence.models.directory_request import CATO_DIRECTORY
+from src.lead_intelligence.models.directory_request import approved_directory_urls
 
 router = APIRouter(
     prefix="/api/v1",
@@ -171,9 +170,25 @@ def actual_locations(
 
 @router.get("/directories")
 def directory_list(session: SessionDep):
-    ids = eligible_ids(CATO_DIRECTORY).subquery()
-    count = session.scalar(select(func.count(distinct(ids.c.business_id))))
-    return [{"directory_url": CATO_DIRECTORY, "business_count": count or 0}]
+    urls = approved_directory_urls()
+    statement = (
+        select(
+            SearchQueryRecord.directory_url,
+            func.count(distinct(SearchResultRecord.business_id)),
+        )
+        .join(SearchJobRecord, SearchJobRecord.query_id == SearchQueryRecord.id)
+        .join(SearchResultRecord, SearchResultRecord.job_id == SearchJobRecord.id)
+        .where(
+            SearchQueryRecord.discovery_type == "website_directory",
+            SearchQueryRecord.directory_url.in_(urls),
+            SearchJobRecord.status.in_(("completed", "partial")),
+        )
+        .group_by(SearchQueryRecord.directory_url)
+    )
+    counts = dict(session.execute(statement).all())
+    return [
+        {"directory_url": url, "business_count": counts.get(url, 0)} for url in urls
+    ]
 
 
 @router.get("/filtered-exports", response_class=Response)
