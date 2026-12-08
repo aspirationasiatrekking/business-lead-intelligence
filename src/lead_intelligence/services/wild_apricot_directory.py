@@ -1,4 +1,4 @@
-"""Parse reviewed Wild Apricot member-list responses without network or code execution."""
+"""Safely parse Wild Apricot responses without network or code execution."""
 
 import json
 import re

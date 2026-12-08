@@ -45,6 +45,28 @@ class SearchQueryRecord(
             "query_normalized",
             name="uq_search_queries_signature",
         ),
+        UniqueConstraint(
+            "directory_url",
+            name="uq_search_queries_directory_url",
+        ),
+        CheckConstraint(
+            "(discovery_type = 'business_search' AND directory_url IS NULL "
+            "AND country_code IS NOT NULL AND city IS NOT NULL "
+            "AND city_normalized IS NOT NULL AND query IS NOT NULL "
+            "AND query_normalized IS NOT NULL) OR "
+            "(discovery_type = 'website_directory' AND directory_url IS NOT NULL "
+            "AND country_code IS NULL AND city IS NULL "
+            "AND city_normalized IS NULL AND query IS NULL "
+            "AND query_normalized IS NULL)",
+            name="discovery_shape",
+        ),
+        CheckConstraint(
+            "directory_url IS NULL OR (octet_length(directory_url) BETWEEN 9 AND 2048 "
+            "AND directory_url = btrim(directory_url) "
+            "AND directory_url LIKE 'https://%' "
+            "AND directory_url !~ '[[:space:][:cntrl:]]')",
+            name="directory_url_format",
+        ),
         CheckConstraint(
             "country_code ~ '^[A-Z]{2}$'",
             name="country_code_format",
@@ -72,29 +94,38 @@ class SearchQueryRecord(
         ),
     )
 
-    country_code: Mapped[str] = mapped_column(
+    discovery_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="business_search",
+        server_default="business_search",
+    )
+
+    directory_url: Mapped[str | None] = mapped_column(Text)
+
+    country_code: Mapped[str | None] = mapped_column(
         String(2),
-        nullable=False,
+        nullable=True,
     )
 
-    city: Mapped[str] = mapped_column(
+    city: Mapped[str | None] = mapped_column(
         String(100),
-        nullable=False,
+        nullable=True,
     )
 
-    city_normalized: Mapped[str] = mapped_column(
+    city_normalized: Mapped[str | None] = mapped_column(
         Text,
-        nullable=False,
+        nullable=True,
     )
 
-    query: Mapped[str] = mapped_column(
+    query: Mapped[str | None] = mapped_column(
         String(250),
-        nullable=False,
+        nullable=True,
     )
 
-    query_normalized: Mapped[str] = mapped_column(
+    query_normalized: Mapped[str | None] = mapped_column(
         Text,
-        nullable=False,
+        nullable=True,
     )
 
     jobs: Mapped[list["SearchJobRecord"]] = relationship(
