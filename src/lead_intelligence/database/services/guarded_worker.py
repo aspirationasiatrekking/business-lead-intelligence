@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.lead_intelligence.database.exceptions import PersistenceConflictError
 from src.lead_intelligence.database.models import SearchJobRecord
 from src.lead_intelligence.database.repositories.search import SearchRepository
+from src.lead_intelligence.database.services.directory_persistence import (
+    save_directory_result,
+)
 from src.lead_intelligence.database.services.request_budget import (
     RequestBudget,
     reserve_attempt,
@@ -22,10 +25,12 @@ from src.lead_intelligence.database.services.worker import (
     WorkerJobRunner,
     exclusive_worker,
 )
+from src.lead_intelligence.models.directory_request import DirectoryRequest
 from src.lead_intelligence.models.pipeline_progress import PipelineProgress
 from src.lead_intelligence.models.pipeline_result import PipelineResult
 from src.lead_intelligence.models.search_request import SearchRequest
 from src.lead_intelligence.search.request_guard import guard_serper_requests
+from src.lead_intelligence.services.directory_pipeline import extract_directory
 
 
 def check_connection(conn: Connection, backend_pid: int) -> None:
@@ -77,18 +82,23 @@ class GuardedJobRunner(WorkerJobRunner):
 
     connection_check: Callable[[], None] | None = None
 
-    def _run_pipeline(self, job_id: UUID, request: SearchRequest) -> PipelineResult:
+    def _progress_callback(
+        self, job_id: UUID, *, check_every_event: bool = False
+    ) -> Callable[[PipelineProgress], None]:
         last_write = float("-inf")
         last_stage = None
 
         def progress(event: PipelineProgress) -> None:
             nonlocal last_write, last_stage
             now = monotonic()
-            if event.stage == last_stage and now - last_write < 3:
-                return
             if self.connection_check is None:
                 raise RuntimeError("Guarded runner requires a worker connection")
-            self.connection_check()
+            if check_every_event:
+                self.connection_check()
+            if event.stage == last_stage and now - last_write < 3:
+                return
+            if not check_every_event:
+                self.connection_check()
             with self.session_factory.begin() as session:
                 job = SearchRepository(session).get_job(job_id, lock=True)
                 if job is None or job.status != "running":
@@ -103,7 +113,28 @@ class GuardedJobRunner(WorkerJobRunner):
                 }
             last_write, last_stage = now, event.stage
 
-        return self.pipeline.run(request, on_progress=progress)
+        return progress
+
+    def _run_pipeline(self, job_id: UUID, request: SearchRequest) -> PipelineResult:
+        return self.pipeline.run(request, on_progress=self._progress_callback(job_id))
+
+    def _run_directory(self, job_id: UUID, request: DirectoryRequest) -> str:
+        if self.connection_check is None:
+            raise RuntimeError("Guarded runner requires a worker connection")
+        self.connection_check()
+
+        def deny_provider() -> None:
+            raise RuntimeError("Directory jobs cannot use Serper")
+
+        with guard_serper_requests(deny_provider):
+            result = extract_directory(
+                request.directory_url,
+                limit=request.max_results,
+                on_progress=self._progress_callback(job_id, check_every_event=True),
+            )
+        self.connection_check()
+        with self.session_factory.begin() as session:
+            return save_directory_result(session, job_id, request, result)
 
     def _save(
         self, job_id: UUID, request: SearchRequest, result: PipelineResult

@@ -23,7 +23,7 @@ export default function JobDetail({ user }: { user: User }) {
   const seconds = data.duration_seconds ?? (running && data.started_at ? Math.max(0, (now - Date.parse(data.started_at)) / 1000) : null)
   const duration = seconds === null ? '—' : `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`
   return <>
-    <header className="page-heading"><Link className="text-link" to="/jobs">← Job history</Link><h1>{data.query}</h1><p className="muted">{data.city}, {data.country_code} · Requested {data.max_results} results</p></header>
+    <header className="page-heading"><Link className="text-link" to="/jobs">← Job history</Link><h1>{data.discovery_type === 'website_directory' ? (data.directory_url ?? 'Website directory') : data.query}</h1><p className="muted">{data.discovery_type === 'website_directory' ? 'Website directory' : `${data.city}, ${data.country_code}`} · Requested {data.max_results} results</p></header>
     <section className="panel"><div className="panel-heading"><h2>Extraction status</h2><span className={`status status-${data.status}`}>{data.status}</span></div>
       {data.status === 'queued' && <p className="notice" role="status">Waiting for the background worker. You can leave this page.</p>}
       {data.status === 'running' && <p className="notice" role="status">Discovery and contact extraction are in progress. Results are recorded when the job finishes.</p>}

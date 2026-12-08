@@ -130,3 +130,16 @@ def test_duplicate_ids_and_failed_extraction():
         )
         assert len(repo.add_results.call_args.args[1]) == 1
         assert repo.add_failure.call_args.args[1].stage == "contact_discovery"
+
+
+def test_directory_with_provider_reservations_rejected():
+    session, request, job, result = setup_job()
+    job.search_metrics = {"serper_attempt_reservations": {"2026-12-01": 1}}
+    with (
+        patch.object(service, "SearchRepository") as repository,
+        patch.object(service, "PersistentDeduplicationService") as persistence,
+    ):
+        repository.return_value.get_job.return_value = job
+        with pytest.raises(PersistenceConflictError):
+            service.save_directory_result(session, job.id, request, result)
+        persistence.assert_not_called()

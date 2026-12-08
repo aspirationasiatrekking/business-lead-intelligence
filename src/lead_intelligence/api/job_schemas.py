@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.lead_intelligence.database.exceptions import PersistenceValidationError
 from src.lead_intelligence.database.validation import validate_search_signature
+from src.lead_intelligence.models.directory_request import DirectoryRequest
 from src.lead_intelligence.models.search_request import SearchRequest
 
 JobStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
@@ -37,6 +38,23 @@ class JobInput(SearchInput):
     refetch: bool = False
 
 
+class DirectoryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    directory_url: str = Field(max_length=2048)
+    max_results: int = Field(default=100, ge=1, le=100)
+
+    def to_domain(self) -> DirectoryRequest:
+        try:
+            return DirectoryRequest(self.directory_url, self.max_results)
+        except (TypeError, ValueError) as exc:
+            raise PersistenceValidationError("Invalid directory request.") from exc
+
+
+class DirectoryJobInput(DirectoryInput):
+    refetch: bool = False
+
+
 class JobProgress(BaseModel):
     stage: Literal["searching", "processing", "saving"]
     processed: int = Field(ge=0, le=100)
@@ -51,9 +69,11 @@ class JobProgress(BaseModel):
 class JobResponse(BaseModel):
     id: UUID
     query_id: UUID
-    country_code: str
-    city: str
-    query: str
+    country_code: str | None
+    city: str | None
+    query: str | None
+    discovery_type: Literal["business_search", "website_directory"] = "business_search"
+    directory_url: str | None = None
     max_results: int
     status: JobStatus
     created_at: datetime

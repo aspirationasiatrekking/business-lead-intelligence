@@ -188,3 +188,46 @@ def test_database_error(client, session, exc, status):
     response = client.get("/api/v1/jobs")
     assert response.status_code == status
     assert "private" not in response.text
+
+
+def test_directory_feature_disabled_by_default(client, session, monkeypatch):
+    monkeypatch.delenv("BLI_DIRECTORY_ENABLED", raising=False)
+    assert client.get("/api/v1/directories/capability").json() == {"enabled": False}
+    response = client.post(
+        "/api/v1/directories/jobs",
+        json={"directory_url": "https://www.cato.travel/our-members"},
+    )
+    assert response.status_code == 503
+    session.begin.assert_not_called()
+
+
+def test_directory_submit_with_attribution(client, session, row, monkeypatch):
+    monkeypatch.setenv("BLI_DIRECTORY_ENABLED", "1")
+    job, parent, _, _ = row
+    parent.discovery_type = "website_directory"
+    parent.directory_url = "https://www.cato.travel/our-members"
+    parent.country_code = parent.city = parent.query = None
+    job.status = "queued"
+    session.get.return_value = parent
+    with patch("src.lead_intelligence.api.jobs.DirectoryRepository") as repository:
+        repository.return_value.submit.return_value = job
+        response = client.post(
+            "/api/v1/directories/jobs",
+            json={"directory_url": parent.directory_url, "max_results": 10},
+        )
+    assert response.status_code == 202
+    body = response.json()
+    assert body["discovery_type"] == "website_directory"
+    assert body["country_code"] is None
+    assert body["reported_credits"] is None  # employees cannot view credits
+    assert job.created_by == client.app.dependency_overrides[require_user]().id
+    session.begin.return_value.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_directory_rejects_arbitrary_url(client, session, monkeypatch):
+    monkeypatch.setenv("BLI_DIRECTORY_ENABLED", "1")
+    response = client.post(
+        "/api/v1/directories/jobs", json={"directory_url": "https://127.0.0.1/"}
+    )
+    assert response.status_code == 422
+    session.begin.assert_not_called()

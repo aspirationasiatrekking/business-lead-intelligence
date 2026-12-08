@@ -4,6 +4,7 @@ from src.lead_intelligence.extractors.contact_extractor import (
     normalize_phone_number,
 )
 from src.lead_intelligence.models.business import Business
+from src.lead_intelligence.models.directory_request import CATO_DIRECTORY
 from src.lead_intelligence.models.extraction_status import ExtractionStatus
 from src.lead_intelligence.utils.business_identity import normalize_serper_cid
 from src.lead_intelligence.utils.url_utils import normalize_website_url
@@ -142,6 +143,11 @@ class BusinessDeduplicationService:
 
         # Matching domains without known location conflicts.
         if first_domain and first_domain == second_domain:
+            directory = CATO_DIRECTORY in (*first.source_urls, *second.source_urls)
+            if directory and (not first.address or not second.address):
+                return self.normalize_text(first.name) == self.normalize_text(
+                    second.name
+                )
             return True
 
         # Match only validated phone numbers.

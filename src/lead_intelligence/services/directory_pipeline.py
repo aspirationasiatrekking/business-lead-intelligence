@@ -1,6 +1,7 @@
 """Local directory enrichment; independent of Serper and persistent jobs."""
 
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Lock
@@ -8,6 +9,7 @@ from urllib.parse import urlsplit
 
 from src.lead_intelligence.models.business import Business
 from src.lead_intelligence.models.extraction_status import ExtractionStatus
+from src.lead_intelligence.models.pipeline_progress import PipelineProgress
 from src.lead_intelligence.services.contact_discovery import ContactDiscoveryService
 from src.lead_intelligence.services.lead_scoring import LeadScoringService
 from src.lead_intelligence.services.live_directory import discover_live_directory
@@ -37,13 +39,38 @@ class DirectoryExtraction:
 
 
 def extract_directory(
-    url: str, *, limit: int = 5, contact_workers: int = 1
+    url: str,
+    *,
+    limit: int = 5,
+    contact_workers: int = 1,
+    on_progress: Callable[[PipelineProgress], None] | None = None,
 ) -> DirectoryExtraction:
     """Enrich reviewed directory candidates without assuming their geography."""
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Limit must be between 1 and 100")
     if type(contact_workers) is not int or not 1 <= contact_workers <= 5:
         raise ValueError("Contact workers must be between 1 and 5")
+
+    def emit(stage, results, total=None):
+        if on_progress is not None:
+            on_progress(
+                PipelineProgress(
+                    stage=stage,
+                    processed=len(results),
+                    total=total,
+                    website_failures=sum(
+                        b.extraction_status == ExtractionStatus.FAILED
+                        for b, _ in results
+                    ),
+                    processing_failures=sum(len(f) for _, f in results),
+                    email_count=sum(len(b.emails) for b, _ in results),
+                    phone_count=sum(len(b.phone_numbers) for b, _ in results),
+                    reported_credits=0,
+                    unknown_credit_responses=0,
+                )
+            )
+
+    emit("searching", [])
     listing = discover_live_directory(url, limit=limit)
     locks = {}
 
@@ -81,8 +108,19 @@ def extract_directory(
             failures.append((index, "scoring", type(exc).__name__))
         return business, failures
 
-    with ThreadPoolExecutor(max_workers=contact_workers) as executor:
-        results = list(executor.map(process, enumerate(listing.candidates)))
+    results = []
+    total = len(listing.candidates)
+    emit("processing", results, total)
+    if contact_workers == 1:
+        for item in enumerate(listing.candidates):
+            results.append(process(item))
+            emit("processing", results, total)
+    else:
+        with ThreadPoolExecutor(max_workers=contact_workers) as executor:
+            for result in executor.map(process, enumerate(listing.candidates)):
+                results.append(result)
+                emit("processing", results, total)
+    emit("completed", results, total)
     return DirectoryExtraction(
         listing.total_count,
         listing.parsed_count,

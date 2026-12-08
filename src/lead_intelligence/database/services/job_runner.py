@@ -140,7 +140,11 @@ class DatabaseJobRunner:
                     job_id,
                     ProcessingFailure(0, stage, "Job execution failed."),
                 )
-                job.warnings = ["Provider credit accounting may be incomplete."]
+                job.warnings = (
+                    ["Directory execution failed."]
+                    if stage == "directory"
+                    else ["Provider credit accounting may be incomplete."]
+                )
                 session.flush()
                 repo.finish(job_id, "failed")
 
@@ -148,7 +152,9 @@ class DatabaseJobRunner:
         return self.pipeline.run(request)
 
     def run(self, job_id: UUID) -> str:
-        request = self._claim(job_id)
+        return self._run_claimed(job_id, self._claim(job_id))
+
+    def _run_claimed(self, job_id: UUID, request: SearchRequest) -> str:
         stage = "pipeline"
         try:
             result = self._run_pipeline(job_id, request)

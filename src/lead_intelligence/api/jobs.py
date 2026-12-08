@@ -1,7 +1,8 @@
-from typing import Annotated
+import os
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 from src.lead_intelligence.api.auth import require_user
 from src.lead_intelligence.api.dependencies import get_session
 from src.lead_intelligence.api.job_schemas import (
+    DirectoryInput,
+    DirectoryJobInput,
     ErrorResponse,
     JobInput,
     JobPage,
@@ -26,6 +29,7 @@ from src.lead_intelligence.database.models import (
     SearchQueryRecord,
     SearchResultRecord,
 )
+from src.lead_intelligence.database.repositories.directory import DirectoryRepository
 from src.lead_intelligence.database.repositories.search import (
     ACTIVE,
     SearchRepository,
@@ -68,6 +72,8 @@ def job_response(
     return JobResponse(
         id=job.id,
         query_id=query.id,
+        discovery_type=query.discovery_type or "business_search",
+        directory_url=query.directory_url,
         country_code=query.country_code,
         city=query.city,
         query=query.query,
@@ -168,6 +174,66 @@ def submit_job(
     return response
 
 
+def directory_enabled() -> bool:
+    return os.environ.get("BLI_DIRECTORY_ENABLED") == "1"
+
+
+def require_directory_enabled() -> None:
+    if not directory_enabled():
+        raise HTTPException(503, "Directory extraction is disabled")
+
+
+@router.get("/directories/capability")
+def directory_capability() -> dict[str, bool]:
+    return {"enabled": directory_enabled()}
+
+
+@router.post("/directories/check", dependencies=[Depends(require_directory_enabled)])
+def check_directory(
+    body: DirectoryInput,
+    session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> SearchCheckResponse:
+    request = body.to_domain()
+    statement = job_statement().where(
+        SearchQueryRecord.discovery_type == "website_directory",
+        SearchQueryRecord.directory_url == request.directory_url,
+    )
+    statement = newest_first(
+        statement.order_by(SearchJobRecord.status.in_(ACTIVE).desc())
+    ).limit(1)
+    row = session.execute(statement).first()
+    latest = job_response(*row, show_credits=principal.role == "admin") if row else None
+    active = latest is not None and latest.status in ACTIVE
+    return SearchCheckResponse(
+        exists=latest is not None,
+        active_job=active,
+        refetch_allowed=latest is not None and not active,
+        latest_job=latest,
+    )
+
+
+@router.post(
+    "/directories/jobs",
+    status_code=202,
+    dependencies=[Depends(require_directory_enabled)],
+)
+def submit_directory(
+    body: DirectoryJobInput,
+    session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> JobResponse:
+    request = body.to_domain()
+    with session.begin():
+        job = DirectoryRepository(session).submit(request, refetch=body.refetch)
+        job.created_by = principal.id
+        parent = session.get(SearchQueryRecord, job.query_id)
+        if parent is None:
+            raise RecordNotFoundError("Directory query not found.")
+        response = job_response(job, parent, show_credits=principal.role == "admin")
+    return response
+
+
 @router.get("/jobs")
 def list_jobs(
     session: SessionDep,
@@ -175,10 +241,13 @@ def list_jobs(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0, le=100000)] = 0,
     status: JobStatus | None = None,
+    discovery_type: Literal["business_search", "website_directory"] | None = None,
 ) -> JobPage:
     statement = job_statement()
     if status is not None:
         statement = statement.where(SearchJobRecord.status == status)
+    if discovery_type is not None:
+        statement = statement.where(SearchQueryRecord.discovery_type == discovery_type)
     statement = newest_first(statement).offset(offset).limit(limit + 1)
     rows = session.execute(statement).all()
     return JobPage(

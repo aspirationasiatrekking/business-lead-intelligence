@@ -49,3 +49,23 @@ def test_invalid_limits_do_not_discover(limit, workers):
         with pytest.raises(ValueError):
             pipeline.extract_directory(SOURCE, limit=limit, contact_workers=workers)
         listing.assert_not_called()
+
+
+def test_progress_is_bounded_by_selected_members():
+    candidates = [DirectoryCandidate("First", "https://example.org", SOURCE)]
+    progress = []
+    with (
+        patch.object(pipeline, "discover_live_directory") as listing,
+        patch.object(pipeline, "ContactDiscoveryService"),
+        patch.object(pipeline, "LeadScoringService"),
+    ):
+        listing.return_value = WildApricotPreview(180, 180, candidates)
+        pipeline.extract_directory(SOURCE, limit=1, on_progress=progress.append)
+    assert [event.stage for event in progress] == [
+        "searching",
+        "processing",
+        "processing",
+        "completed",
+    ]
+    assert progress[-1].processed == progress[-1].total == 1
+    assert all(event.reported_credits == 0 for event in progress)

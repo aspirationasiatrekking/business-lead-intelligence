@@ -12,10 +12,7 @@ from src.lead_intelligence.models.directory_request import DirectoryRequest
 
 
 class DirectoryRepository:
-    """Internal submission primitive; caller owns the transaction.
-
-    Do not expose submission until directory-aware workers and readers ship.
-    """
+    """Directory submission primitive; caller owns transaction and authorization."""
 
     def __init__(self, session: Session):
         self.session = session

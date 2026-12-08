@@ -5,10 +5,23 @@ import type { ExportFormat } from '../api/client'
 import type { Country, LocationPage, User } from '../api/types'
 import { sessionKey } from '../auth/session'
 import SearchableSelect from '../components/SearchableSelect'
+import FilteredExports from './FilteredExports'
 
 const pageSize = 100
 
 export default function Exports({ user }: { user: User }) {
+  const [mode, setMode] = useState<'requested' | 'actual' | 'directory'>('requested')
+  return <>
+    <div className="actions" role="group" aria-label="Export method">
+      <button className="secondary" aria-pressed={mode === 'requested'} onClick={() => setMode('requested')}>Requested location</button>
+      <button className="secondary" aria-pressed={mode === 'actual'} onClick={() => setMode('actual')}>Actual location / Others</button>
+      <button className="secondary" aria-pressed={mode === 'directory'} onClick={() => setMode('directory')}>Website directory</button>
+    </div>
+    {mode === 'requested' ? <RequestedExports user={user} /> : <FilteredExports key={mode} user={user} mode={mode} />}
+  </>
+}
+
+function RequestedExports({ user }: { user: User }) {
   const [countryText, setCountryText] = useState('')
   const [city, setCity] = useState('')
   const [offset, setOffset] = useState(0)

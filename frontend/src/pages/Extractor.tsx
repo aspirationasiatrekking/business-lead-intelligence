@@ -7,8 +7,20 @@ import type { Country, Job, SearchCheck, SearchInput, User } from '../api/types'
 import { sessionKey } from '../auth/session'
 import SearchableSelect from '../components/SearchableSelect'
 import './Extractor.css'
+import DirectoryExtractor from './DirectoryExtractor'
 
 export default function Extractor({ user }: { user: User }) {
+  const [mode, setMode] = useState<'business' | 'directory'>('business')
+  return <>
+    <div className="actions" role="group" aria-label="Extraction method">
+      <button className="secondary" aria-pressed={mode === 'business'} onClick={() => setMode('business')}>Business Search</button>
+      <button className="secondary" aria-pressed={mode === 'directory'} onClick={() => setMode('directory')}>Website Directory</button>
+    </div>
+    {mode === 'business' ? <BusinessExtractor user={user} /> : <DirectoryExtractor user={user} />}
+  </>
+}
+
+function BusinessExtractor({ user }: { user: User }) {
   const [countryText, setCountryText] = useState('')
   const [city, setCity] = useState('')
   const [query, setQuery] = useState('')

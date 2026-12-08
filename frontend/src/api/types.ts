@@ -10,9 +10,11 @@ export type JobStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed
 export type Job = {
   id: string
   query_id: string
-  country_code: string
-  city: string
-  query: string
+  country_code: string | null
+  city: string | null
+  query: string | null
+  discovery_type?: 'business_search' | 'website_directory'
+  directory_url?: string | null
   max_results: number
   status: JobStatus
   created_at: string

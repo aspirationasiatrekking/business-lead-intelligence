@@ -72,3 +72,12 @@ export async function downloadExport(country: string, city: string, format: Expo
   }
   return response.blob()
 }
+
+export async function downloadFilteredExport(filters: URLSearchParams, format: ExportFormat, signal?: AbortSignal): Promise<Blob> {
+  const params = new URLSearchParams(filters)
+  params.set('format', format)
+  const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const response = await request(`/api/v1/filtered-exports?${params}`, { signal }, mime)
+  if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) throw new Error('Unexpected export response')
+  return response.blob()
+}

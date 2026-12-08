@@ -87,6 +87,7 @@ def test_countries_are_sorted_and_unique(client, engine):
 
 def test_openapi_exposes_routes(client):
     paths = client.get("/openapi.json").json()["paths"]
+
     assert set(paths) == {
         "/health",
         "/ready",
@@ -104,6 +105,12 @@ def test_openapi_exposes_routes(client):
         "/api/v1/admin/users",
         "/api/v1/admin/users/{user_id}",
         "/api/v1/admin/users/{user_id}/reset-password",
+        "/api/v1/directories/check",
+        "/api/v1/directories/capability",
+        "/api/v1/directories",
+        "/api/v1/directories/jobs",
+        "/api/v1/filtered-exports",
+        "/api/v1/actual-locations",
     }
 
 

@@ -13,7 +13,13 @@ from src.lead_intelligence.database.models import (
     SearchQueryRecord,
     SearchResultRecord,
 )
+from src.lead_intelligence.database.services.directory_export import (
+    actual_locations_statement,
+    eligible_ids,
+    export_filtered,
+)
 from src.lead_intelligence.database.services.location_export import export_location
+from src.lead_intelligence.models.directory_request import CATO_DIRECTORY
 
 router = APIRouter(
     prefix="/api/v1",
@@ -56,7 +62,10 @@ def locations(
         )
         .join(SearchJobRecord, SearchJobRecord.query_id == SearchQueryRecord.id)
         .join(SearchResultRecord, SearchResultRecord.job_id == SearchJobRecord.id)
-        .where(SearchJobRecord.status.in_(("completed", "partial")))
+        .where(
+            SearchJobRecord.status.in_(("completed", "partial")),
+            SearchQueryRecord.discovery_type == "business_search",
+        )
         .group_by(SearchQueryRecord.country_code, SearchQueryRecord.city_normalized)
         .order_by(SearchQueryRecord.country_code, SearchQueryRecord.city_normalized)
     )
@@ -113,6 +122,78 @@ def download_export(
             request.city,
             str(path),
             file_format=file_format,
+        )
+        content = path.read_bytes()
+    media_type = (
+        "text/csv; charset=utf-8"
+        if file_format == "csv"
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+class ActualLocationResponse(BaseModel):
+    country_code: str | None
+    city: str | None
+    business_count: int
+
+
+class ActualLocationPage(BaseModel):
+    items: list[ActualLocationResponse]
+    has_more: bool
+
+
+@router.get("/actual-locations")
+def actual_locations(
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+) -> ActualLocationPage:
+    rows = session.execute(
+        actual_locations_statement().offset(offset).limit(limit + 1)
+    ).all()
+    return ActualLocationPage(
+        items=[
+            ActualLocationResponse(country_code=c, city=city, business_count=count)
+            for c, city, count in rows[:limit]
+        ],
+        has_more=len(rows) > limit,
+    )
+
+
+@router.get("/directories")
+def directory_list(session: SessionDep):
+    ids = eligible_ids(CATO_DIRECTORY).subquery()
+    count = session.scalar(select(func.count(distinct(ids.c.business_id))))
+    return [{"directory_url": CATO_DIRECTORY, "business_count": count or 0}]
+
+
+@router.get("/filtered-exports", response_class=Response)
+def filtered_export(
+    session: SessionDep,
+    directory_url: Annotated[str | None, Query(max_length=2048)] = None,
+    country_code: Annotated[str | None, Query(max_length=16)] = None,
+    city: Annotated[str | None, Query(max_length=512)] = None,
+    file_format: Annotated[Literal["csv", "xlsx"], Query(alias="format")] = "xlsx",
+) -> Response:
+    filename = f"leads-filtered.{file_format}"
+    with TemporaryDirectory(prefix="bli-export-") as directory:
+        path = Path(directory) / filename
+        export_filtered(
+            session,
+            str(path),
+            file_format=file_format,
+            directory_url=directory_url,
+            country_code=country_code,
+            city=city,
         )
         content = path.read_bytes()
     media_type = (

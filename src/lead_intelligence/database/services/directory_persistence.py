@@ -68,7 +68,11 @@ def save_directory_result(
         return "cancelled"
     if job.status != "running":
         raise PersistenceConflictError("Directory job is not running.")
-    if job.reported_credits or job.unknown_credit_responses:
+    if (
+        job.reported_credits
+        or job.unknown_credit_responses
+        or (job.search_metrics or {}).get("serper_attempt_reservations")
+    ):
         raise PersistenceConflictError("Unexpected directory provider credits.")
 
     saved = PersistentDeduplicationService(session).persist_many(businesses)

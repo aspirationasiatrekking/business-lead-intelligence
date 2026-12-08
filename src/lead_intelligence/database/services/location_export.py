@@ -27,6 +27,7 @@ def location_statement(country_code: str, city: str):
         .join(SearchJobRecord, SearchResultRecord.job_id == SearchJobRecord.id)
         .join(SearchQueryRecord, SearchJobRecord.query_id == SearchQueryRecord.id)
         .where(
+            SearchQueryRecord.discovery_type == "business_search",
             SearchQueryRecord.country_code == country,
             SearchQueryRecord.city_normalized == normalized_city,
             SearchJobRecord.status.in_(("completed", "partial")),

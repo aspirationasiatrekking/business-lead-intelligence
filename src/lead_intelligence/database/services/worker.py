@@ -19,8 +19,14 @@ from src.lead_intelligence.database.models import (
 )
 from src.lead_intelligence.database.repositories.auth import UserRepository
 from src.lead_intelligence.database.repositories.search import SearchRepository
+from src.lead_intelligence.database.services.directory_persistence import (
+    save_directory_result,
+)
 from src.lead_intelligence.database.services.job_runner import DatabaseJobRunner
+from src.lead_intelligence.models.directory_request import DirectoryRequest
 from src.lead_intelligence.models.search_request import SearchRequest
+from src.lead_intelligence.search.request_guard import guard_serper_requests
+from src.lead_intelligence.services.directory_pipeline import extract_directory
 
 # Separate from the persistent business-deduplication transaction lock.
 WORKER_LOCK = 731605220
@@ -82,7 +88,7 @@ def next_eligible_job_statement():
 class WorkerJobRunner(DatabaseJobRunner):
     """Reuse the existing pipeline; restrict claims to active submitters."""
 
-    def _claim(self, job_id: UUID) -> SearchRequest:
+    def _claim(self, job_id: UUID) -> SearchRequest | DirectoryRequest:
         with self.session_factory.begin() as session:
             repo = SearchRepository(session)
             original = repo.get_job(job_id)
@@ -102,12 +108,35 @@ class WorkerJobRunner(DatabaseJobRunner):
             query = session.get(SearchQueryRecord, job.query_id)
             if query is None:
                 raise RecordNotFoundError("Search query not found.")
+            if query.discovery_type == "website_directory":
+                return DirectoryRequest(query.directory_url, job.max_results)
+            if query.discovery_type != "business_search":
+                raise PersistenceConflictError("Unsupported discovery type.")
             return SearchRequest(
                 country_code=query.country_code,
                 city=query.city,
                 query=query.query,
                 max_results=job.max_results,
             )
+
+    def _run_directory(self, job_id: UUID, request: DirectoryRequest) -> str:
+        def deny_provider() -> None:
+            raise RuntimeError("Directory jobs cannot use Serper")
+
+        with guard_serper_requests(deny_provider):
+            result = extract_directory(request.directory_url, limit=request.max_results)
+        with self.session_factory.begin() as session:
+            return save_directory_result(session, job_id, request, result)
+
+    def run(self, job_id: UUID) -> str:
+        request = self._claim(job_id)
+        if isinstance(request, DirectoryRequest):
+            try:
+                return self._run_directory(job_id, request)
+            except Exception:
+                self._fail(job_id, "directory")
+                raise
+        return self._run_claimed(job_id, request)
 
     def next_job_id(self) -> UUID | None:
         with self.session_factory() as session:

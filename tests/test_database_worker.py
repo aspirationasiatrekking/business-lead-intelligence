@@ -99,7 +99,10 @@ def claim():
             is_active=True, must_change_password=False
         )
         session.get.return_value = SimpleNamespace(
-            country_code="NP", city="Kathmandu", query="Travel agencies"
+            discovery_type="business_search",
+            country_code="NP",
+            city="Kathmandu",
+            query="Travel agencies",
         )
         yield runner, job_id, repo, user_repo, session
 
@@ -195,3 +198,16 @@ def test_uncertain_lock_acquisition_invalidates(connection):
     with pytest.raises(RuntimeError), exclusive_worker(engine):
         pass
     conn.invalidate.assert_called_once()
+
+
+def test_claim_directory_job(claim):
+    runner, job_id, _, _, session = claim
+    from src.lead_intelligence.models.directory_request import (
+        CATO_DIRECTORY,
+        DirectoryRequest,
+    )
+
+    session.get.return_value = SimpleNamespace(
+        discovery_type="website_directory", directory_url=CATO_DIRECTORY
+    )
+    assert runner._claim(job_id) == DirectoryRequest(CATO_DIRECTORY, 3)

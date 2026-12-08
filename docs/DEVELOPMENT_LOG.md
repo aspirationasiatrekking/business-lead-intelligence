@@ -144,3 +144,10 @@ YYYY-MM-DD
 ### Next Tasks
 
 - Next prioritized tasks
+
+### DIR-005-FINAL — Integration release candidate
+
+Drafted directory-aware guarded worker, API, progress and filtered exports, plus
+frontend integration and verification cases. See `docs/DIRECTORY_INTEGRATION_RELEASE.md`
+for rollout instructions, limitations and pending gates. Directory submissions
+remain disabled by default. Production readiness has not been verified.
