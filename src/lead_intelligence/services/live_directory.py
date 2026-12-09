@@ -206,6 +206,6 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
         candidates = discover_generic(request.directory_url, fetch, request.max_results)
     if not candidates:
         raise DirectoryResponseError(
-            "No candidate business websites found in supported static HTML"
+            "No candidate businesses found in supported static HTML"
         )
     return WildApricotPreview(len(candidates), len(candidates), candidates)
