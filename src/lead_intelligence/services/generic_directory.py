@@ -2,8 +2,9 @@
 
 import json
 import re
+from collections import defaultdict
 from collections.abc import Callable
-from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
@@ -152,13 +153,90 @@ def _structured_candidates(soup, base: str):
             break
 
 
+def _embedded_candidates(soup, base: str):
+    """Read explicit business collections from JSON scripts, without executing code."""
+    collections = {
+        "businesses",
+        "companies",
+        "operators",
+        "touroperators",
+        "travelagencies",
+        "members",
+        "organizations",
+    }
+    remaining_bytes = 512 * 1024
+    remaining_nodes = 3000
+    for script in soup.find_all("script", type="application/json", limit=20):
+        raw = script.string
+        if not isinstance(raw, str):
+            continue
+        size = len(raw.encode("utf-8"))
+        if size > remaining_bytes:
+            continue
+        remaining_bytes -= size
+        try:
+            root = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        stack = [(root, False)]
+        while stack and remaining_nodes > 0:
+            remaining_nodes -= 1
+            node, record = stack.pop()
+            available = max(0, remaining_nodes - len(stack))
+            if isinstance(node, list):
+                stack.extend((child, record) for child in reversed(node[:available]))
+                continue
+            if not isinstance(node, dict):
+                continue
+            if record:
+                label = next(
+                    (
+                        node[k]
+                        for k in ("name", "businessName", "companyName")
+                        if isinstance(node.get(k), str)
+                    ),
+                    None,
+                )
+                href = next(
+                    (
+                        node[k]
+                        for k in ("website", "websiteUrl", "officialWebsite")
+                        if isinstance(node.get(k), str)
+                    ),
+                    None,
+                )
+                if label and href:
+                    name, website = _name(label), _external(base, href)
+                    if name and website:
+                        yield name, website
+            # Only named business arrays confer record context; arbitrary nested
+            # metadata and generic URLs are not treated as business identities.
+            for key, child in node.items():
+                if available <= 0:
+                    break
+                if isinstance(child, (dict, list)):
+                    normalized = re.sub(r"[^a-z]", "", key.lower())
+                    stack.append(
+                        (child, isinstance(child, list) and normalized in collections)
+                    )
+                    available -= 1
+        if remaining_nodes <= 0:
+            break
+
+
 def _page(html: str, *, structured_base: str | None = None):
     soup = BeautifulSoup(html, "html.parser")
+    if _challenge(soup):
+        raise DirectoryChallengeError(
+            "Directory requires browser verification (CAPTCHA)"
+        )
     next_link = soup.select_one('a[rel~="next"], link[rel~="next"]')
     href = next_link.get("href") if next_link else None
     structured = (
         list(_structured_candidates(soup, structured_base)) if structured_base else []
     )
+    if structured_base:
+        structured.extend(_embedded_candidates(soup, structured_base))
     for node in soup(["script", "style", "template", "nav", "footer", "aside", "form"]):
         if node.parent is not None:
             node.decompose()
@@ -196,15 +274,110 @@ def _context(anchor):
     return None
 
 
-def _contact_fields(node, base: str, name: str):
+# A geography-labelled directory path is a parsing hint, not a location claim.
+# Never infer national numbering from a generic domain or an employee's locale.
+_COUNTRY_PATH_REGIONS = {
+    "china": "CN",
+    "india": "IN",
+    "nepal": "NP",
+    "japan": "JP",
+    "australia": "AU",
+    "canada": "CA",
+    "united-states": "US",
+    "united-kingdom": "GB",
+    "france": "FR",
+    "germany": "DE",
+}
+_CONTINENTS = {"asia", "europe", "africa", "oceania", "north-america", "south-america"}
+
+
+def _phone_region(base: str) -> str | None:
+    match = re.search(r"\.gov\.([a-z]{2})$", _host(base))
+    if match:
+        return match.group(1).upper()
+    parts = urlsplit(base).path.casefold().strip("/").split("/")
+    hints = {
+        _COUNTRY_PATH_REGIONS[second]
+        for first, second in zip(parts, parts[1:], strict=False)
+        if first in _CONTINENTS and second in _COUNTRY_PATH_REGIONS
+    }
+    return next(iter(hints)) if len(hints) == 1 else None
+
+
+def _profile_link(base: str, href: str, name: str) -> str | None:
+    """Admit only observed, same-origin identity links; not user-submitted URLs."""
+    if not isinstance(href, str) or not href or len(href) > 1800:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in href) or "\\" in href:
+        return None
+    try:
+        parsed = urlsplit(urljoin(base, href))
+        clean = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+        if (
+            parsed.fragment
+            or not _internal(base, clean)
+            or parsed.path == urlsplit(base).path
+            or _FILE.search(parsed.path)
+        ):
+            return None
+        if not parsed.query:
+            return clean if _PROFILE.search(parsed.path) else None
+        if len(parsed.query) > 512 or not re.search(
+            r"(?:detail|profile|member|company|business|operator)",
+            parsed.path.rsplit("/", 1)[-1],
+            re.I,
+        ):
+            return None
+        pairs = parse_qsl(
+            parsed.query,
+            keep_blank_values=True,
+            strict_parsing=True,
+            max_num_fields=3,
+            errors="strict",
+        )
+        seen = set()
+        identifiers = 0
+        for key, value in pairs:
+            normalized = key.casefold()
+            if normalized in seen:
+                return None
+            seen.add(normalized)
+            if normalized in {
+                "id",
+                "tour",
+                "memberid",
+                "companyid",
+                "businessid",
+                "operatorid",
+            }:
+                if not re.fullmatch(r"[0-9]{1,12}", value):
+                    return None
+                identifiers += 1
+            elif normalized in {"agency", "name", "company", "business"}:
+                label = _name(value)
+                if not label or label.casefold() != name.casefold():
+                    return None
+                if not all(c.isalnum() or c in " .,&'()-" for c in value):
+                    return None
+            else:
+                return None
+        if identifiers != 1:
+            return None
+        return urlunsplit(
+            (parsed.scheme, parsed.netloc, parsed.path, urlencode(pairs), "")
+        )
+    except (ValueError, UnicodeError):
+        return None
+
+
+def _contact_fields(node, base: str, name: str, *, region: str | None = None):
     """Read explicitly labelled contact fields within one bounded listing."""
     emails = extract_emails(node.get_text(" ", strip=True))[:10]
     phones = []
     address = None
     # National government registry suffix is a phone-parsing hint only.
     # Ordinary country domains do not establish a member's location.
-    match = re.search(r"\.gov\.([a-z]{2})$", _host(base))
-    region = match.group(1).upper() if match else None
+    region = region or _phone_region(base)
     websites = set()
     for link in node.select("a[href]", limit=50):
         href = link.get("href", "")
@@ -248,9 +421,13 @@ def _contact_fields(node, base: str, name: str):
                 phones.extend(extract_phone_numbers(value, region=region))
         address_label = re.match(r"^(?:address|location)\s*[:\-]\s*", text, re.I)
         if address is None and (
-            field.name == "address" or label in {"location", "address"} or address_label
+            field.name == "address"
+            or label in {"location", "address"}
+            or address_label
+            or field.get("itemprop") == "address"
         ):
             value = text[address_label.end() :] if address_label else text
+            value = " ".join(value.split())
             if (
                 5 <= len(value) <= 500
                 and len(value.casefold().encode("utf-8")) <= 1024
@@ -272,6 +449,125 @@ def _contact_fields(node, base: str, name: str):
         address,
         next(iter(websites)) if len(websites) == 1 else None,
     )
+
+
+class DirectoryChallengeError(ValueError):
+    """A browser verification page was returned instead of directory content."""
+
+
+def _challenge(soup):
+    title = soup.title.get_text(" ", strip=True).casefold() if soup.title else ""
+    return title in {
+        "checking your browser",
+        "just a moment...",
+        "verify you are human",
+    } and bool(
+        soup.select_one('form[action*="recaptcha"], #recaptchadiv, #challenge-form')
+    )
+
+
+def _address_text(text):
+    value = " ".join(text.split())
+    if 5 <= len(value) <= 500 and len(value.encode("utf-8")) <= 1024:
+        if "@" not in value and "\x00" not in value:
+            return value
+    return None
+
+
+def _class_field(node, suffixes):
+    matches = []
+    for field in node.find_all(["span", "a", "div", "p", "h2", "h3", "h4"], limit=100):
+        if any(
+            re.split(r"[-_]", token.lower())[-1] in suffixes
+            for token in field.get("class", [])
+        ):
+            matches.append(field)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _semantic_records(soup, base, source, profile_links=None):
+    """Recognize header-labelled tables and repeated named article records."""
+    name_headers = {
+        "agency",
+        "agency name",
+        "company",
+        "company name",
+        "business",
+        "business name",
+        "member",
+        "member name",
+        "organization",
+        "name",
+    }
+    address_headers = {"address", "business address", "postal address", "location"}
+    for table in soup.select("table", limit=50):
+        header = table.select_one("thead tr")
+        if header is None:
+            continue
+        labels = [
+            cell.get_text(" ", strip=True).casefold()
+            for cell in header.find_all("th", recursive=False)
+        ]
+        names = [i for i, label in enumerate(labels) if label in name_headers]
+        addresses = [i for i, label in enumerate(labels) if label in address_headers]
+        if len(names) != 1 or len(addresses) != 1:
+            continue
+        for row in table.select("tbody tr", limit=MAX_ANCHORS):
+            cells = row.find_all("td", recursive=False, limit=20)
+            if len(cells) != len(labels) or row.find("table"):
+                continue
+            name_cell = cells[names[0]]
+            # Prefer direct anchor text over nested membership/status badges.
+            anchor = name_cell.find("a")
+            label = (
+                anchor.get_text(" ", strip=True)
+                if anchor
+                else name_cell.get_text(" ", strip=True)
+            )
+            if anchor:
+                direct = " ".join(
+                    str(t).strip()
+                    for t in anchor.find_all(string=True, recursive=False)
+                )
+                if direct.strip():
+                    label = direct
+            name = _name(label)
+            address = _address_text(cells[addresses[0]].get_text(" ", strip=True))
+            if name and address:
+                emails, phones, _, website = _contact_fields(row, base, name)
+                if profile_links is not None and anchor is not None:
+                    profile = _profile_link(base, anchor.get("href"), name)
+                    if profile:
+                        profile_links[(name, address)] = profile
+                yield DirectoryCandidate(
+                    name, website, source, address, emails, phones, base
+                )
+    groups = defaultdict(list)
+    for article in soup.select("article", limit=MAX_ANCHORS):
+        if article.find("article") or article.find_parent("article"):
+            continue
+        field = _class_field(article, {"name", "title"})
+        address_field = _class_field(article, {"address"})
+        if field is None or address_field is None:
+            continue
+        name = _name(field.get_text(" ", strip=True))
+        address = _address_text(address_field.get_text(" ", strip=True))
+        if not name or not address:
+            continue
+        for token in article.get("class", []):
+            if re.search(
+                r"business|listing|member|company|directory|card|record", token, re.I
+            ):
+                groups[token].append((article, name, address))
+                break
+    for records in groups.values():
+        if len({name.casefold() for _, name, _ in records}) < 2:
+            continue
+        for article, name, address in records:
+            emails, phones, _, website = _contact_fields(article, base, name)
+            yield DirectoryCandidate(
+                name, website, source, address, emails, phones, base
+            )
 
 
 def _direct_candidates(soup, base: str, source: str):
@@ -335,7 +631,162 @@ def _direct_candidates(soup, base: str, source: str):
             )
 
 
-def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
+def _profile_groups(soup, base: str):
+    """Infer detail routes from repeated, distinct business-heading links."""
+    groups = defaultdict(dict)
+    for anchor in soup.select("a[href]", limit=MAX_ANCHORS):
+        href = anchor.get("href")
+        if not isinstance(href, str):
+            continue
+        url = _internal(base, href)
+        if not url or url == base:
+            continue
+        path = urlsplit(url).path.rstrip("/")
+        prefix, _, slug = path.rpartition("/")
+        if not prefix or not slug or urlsplit(url).query:
+            continue
+        # Require a heading, not an arbitrary navigation/category link.
+        heading = anchor.select_one("h2,h3,h4,h5") or anchor.find_parent(
+            ["h2", "h3", "h4", "h5"]
+        )
+        if not heading:
+            continue
+        name = _name(heading.get_text(" ", strip=True))
+        if name:
+            groups[prefix].setdefault(url, name)
+    for links in groups.values():
+        if len(set(name.casefold() for name in links.values())) >= 2:
+            yield from links.items()
+
+
+def _labelled_profile(soup, profile, expected, source):
+    """Match a single named profile and read only explicitly labelled fields."""
+    if not expected:
+        return None
+    headings = []
+    for heading in soup.select("h1,h2,h3,h4,h5", limit=100):
+        text = heading.get_text(" ", strip=True)
+        text = re.sub(
+            r"\s*\((?:active|allied|honorary)\s*-\s*\d+\)$",
+            "",
+            text,
+            flags=re.I,
+        )
+        if text.casefold() == expected.casefold():
+            headings.append(heading)
+    if len(headings) != 1:
+        return None
+    heading = headings[0]
+    labels = re.compile(
+        r"^(?:e-?mail|mobile|phone|telephone|tel|website|address|"
+        r"contact persons?\(s\)|contact persons?|location)\s*:",
+        re.I,
+    )
+    for depth, parent in enumerate(heading.parents):
+        if depth >= 6 or parent.name in {"body", "html", "[document]"}:
+            break
+        if len(parent.get_text(" ", strip=True)) > 4000:
+            break
+        fields = []
+        for child in parent.select("h1,h2,h3,h4,h5", limit=40):
+            if child is heading:
+                continue
+            if not labels.match(child.get_text(" ", strip=True)):
+                return None
+            fields.append(child)
+        if not fields:
+            continue
+        region = _phone_region(source)
+        # A country domain alone is insufficient: corroborate with address.
+        if not region and _host(source).endswith(".in"):
+            for field in fields:
+                text = field.get_text(" ", strip=True)
+                if re.match(r"^address\s*:", text, re.I) and re.search(
+                    r"\b(?:India|Delhi|Maharashtra|Karnataka|Kerala|Goa|"
+                    r"Gujarat|Rajasthan|Uttar Pradesh|Tamil Nadu|Punjab|"
+                    r"Himachal Pradesh|West Bengal|Bihar|Srinagar|Odisha|"
+                    r"Orissa|Uttarakhand|Chhattisgarh)\b",
+                    text,
+                    re.I,
+                ):
+                    region = "IN"
+                    break
+        emails, phones, websites = [], [], set()
+        for field in fields:
+            text = field.get_text(" ", strip=True)
+            if re.match(r"^e-?mail\s*:", text, re.I):
+                e, _, _, _ = _contact_fields(field, profile, expected)
+                emails.extend(e)
+            elif re.match(r"^(?:mobile|phone|telephone|tel)\s*:", text, re.I):
+                for anchor in field.select('a[href^="tel:"]', limit=10):
+                    raw = unquote(anchor["href"][4:].split(";", 1)[0])
+                    if re.fullmatch(r"/[0-9]+", raw):
+                        raw = raw[1:]
+                    number = normalize_phone_number(raw, region)
+                    if number:
+                        phones.append(number)
+                phones.extend(extract_phone_numbers(text, region=region))
+            elif re.match(r"^website\s*:", text, re.I):
+                for anchor in field.select("a[href]", limit=10):
+                    website = _external(profile, anchor["href"])
+                    if website:
+                        websites.add(website)
+        if emails or phones or len(websites) == 1:
+            return DirectoryCandidate(
+                expected,
+                next(iter(websites)) if len(websites) == 1 else None,
+                source,
+                None,
+                tuple(dict.fromkeys(emails))[:10],
+                tuple(dict.fromkeys(phones))[:10],
+                profile,
+            )
+    return None
+
+
+def _profile_candidate(soup, profile: str, expected: str | None, source: str):
+    """Require identity agreement and business evidence in a bounded scope."""
+    labelled = _labelled_profile(soup, profile, expected, source)
+    if labelled:
+        return labelled
+    headings = soup.select("h1,h2,h3", limit=100)
+    for heading in headings:
+        name = _name(heading.get_text(" ", strip=True))
+        if not name or (expected and name.casefold() != expected.casefold()):
+            continue
+        if not expected and heading.name != "h1":
+            continue
+        for depth, parent in enumerate(heading.parents):
+            if depth >= 8 or parent.name == "html":
+                break
+            if len(parent.get_text(" ", strip=True)) > 6000:
+                break
+            # Never attribute contacts from another listing to this company.
+            if len(parent.select("h1,h2", limit=2)) > 1:
+                break
+            if any(
+                child is not heading
+                for child in parent.select("h3 a,h4 a,h5 a,a h3,a h4,a h5", limit=20)
+            ):
+                break
+            emails, phones, address, website = _contact_fields(
+                parent, profile, name, region=_phone_region(source)
+            )
+            if not (website or emails or phones or address):
+                continue
+            return DirectoryCandidate(
+                name, website, source, address, emails, phones, profile
+            )
+    return None
+
+
+def discover_generic(
+    source: str,
+    fetch: Callable[[str], str],
+    limit: int,
+    *,
+    fetch_profile: Callable[[str], str | None] | None = None,
+):
     """Fetch at most five listings and twenty same-origin profiles; no guessing URLs."""
     validate_public_directory_url(source)
     if type(limit) is not int or not 1 <= limit <= 100:
@@ -344,6 +795,7 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
     seen = set()
     visited = set()
     profiles = {}
+    semantic_profiles = {}
 
     def filters(url):
         return {
@@ -356,7 +808,9 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
         if not name or len(candidates) >= limit:
             return
         candidate = candidate or DirectoryCandidate(name, website, source)
-        if not website and not (candidate.emails or candidate.phone_numbers):
+        if not website and not (
+            candidate.emails or candidate.phone_numbers or candidate.address
+        ):
             return
         key = (
             name.casefold(),
@@ -375,10 +829,28 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
             break
         visited.add(url)
         soup, next_href, structured = _page(fetch(url), structured_base=url)
+        semantic_found = False
+        for candidate in _semantic_records(soup, url, source, semantic_profiles):
+            semantic_found = True
+            add(candidate.name, candidate.website, candidate)
+            if len(candidates) >= limit:
+                break
+        if semantic_found:
+            # Strong record evidence takes precedence over unrelated page links.
+            next_url = _internal(url, next_href) if next_href else None
+            url = (
+                next_url if next_url and filters(next_url) == filters(source) else None
+            )
+            continue
         for candidate in _direct_candidates(soup, url, source):
             add(candidate.name, candidate.website, candidate)
             if len(candidates) >= limit:
                 break
+        for profile, name in _profile_groups(soup, url):
+            if len(profiles) >= MAX_PROFILES:
+                break
+            if profile not in visited:
+                profiles.setdefault(profile, name)
         for anchor in soup.select("a[href]", limit=MAX_ANCHORS):
             if len(candidates) >= limit:
                 break
@@ -390,6 +862,12 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
             ):
                 continue
             label = anchor.get_text(" ", strip=True)
+            if label.casefold() in {
+                "directions",
+                "get directions",
+                "show phone number",
+            }:
+                continue
             text = _name(label)
             website = _external(url, href)
             if website:
@@ -419,26 +897,50 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
         # Never silently drop or change a user's directory filters.
         url = next_url if next_url and filters(next_url) == filters(source) else None
 
+    listing_visited = set(visited)
+    # Enrich already discovered address-only rows, including when the result
+    # limit has been reached. Do not replace existing contact provenance.
+    if fetch_profile is not None:
+        for index, original in enumerate(candidates):
+            profile = semantic_profiles.get((original.name, original.address))
+            if (
+                not profile
+                or original.website
+                or original.emails
+                or original.phone_numbers
+            ):
+                continue
+            if profile in visited or len(visited - listing_visited) >= MAX_PROFILES:
+                continue
+            visited.add(profile)
+            html = fetch_profile(profile)
+            if html is None:
+                continue
+            try:
+                detail, _, _ = _page(html)
+            except DirectoryChallengeError:
+                break
+            enriched = _profile_candidate(detail, profile, original.name, source)
+            if enriched and (
+                enriched.website or enriched.emails or enriched.phone_numbers
+            ):
+                candidates[index] = DirectoryCandidate(
+                    original.name,
+                    enriched.website,
+                    source,
+                    original.address,
+                    enriched.emails,
+                    enriched.phone_numbers,
+                    profile,
+                )
     for profile, name in profiles.items():
         if len(candidates) >= limit:
             break
-        if profile in visited:
+        if profile in visited or len(visited - listing_visited) >= MAX_PROFILES:
             continue
         visited.add(profile)
         soup, _, _ = _page(fetch(profile))
-        heading = soup.select_one("h1")
-        name = name or (_name(heading.get_text(" ", strip=True)) if heading else None)
-        # Only explicitly labelled website links on profile pages.
-        websites = set()
-        for anchor in soup.select("a[href]")[:MAX_ANCHORS]:
-            label = anchor.get_text(" ", strip=True).lower()
-            href = anchor.get("href")
-            if isinstance(href, str) and (
-                "website" in label or label.startswith(("http", "www."))
-            ):
-                website = _external(profile, href)
-                if website:
-                    websites.add(website)
-        if len(websites) == 1:
-            add(name, websites.pop())
+        candidate = _profile_candidate(soup, profile, name, source)
+        if candidate:
+            add(candidate.name, candidate.website, candidate)
     return candidates
