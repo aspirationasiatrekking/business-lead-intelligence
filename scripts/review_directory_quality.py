@@ -1,4 +1,4 @@
-"""Read-only audit of directory identities, geography and email domains on a development DB."""
+"""Read-only audit of directory identities, geography and email domains."""
 
 import argparse
 import json
