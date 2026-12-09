@@ -1,4 +1,4 @@
-"""Read-only audit of CATO geography and email domains on a development DB."""
+"""Read-only audit of directory identities, geography and email domains on a development DB."""
 
 import argparse
 import json
@@ -22,6 +22,7 @@ from src.lead_intelligence.services.directory_quality import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--development", action="store_true", required=True)
+    parser.add_argument("--directory-url", default=CATO_DIRECTORY)
     parser.add_argument("--limit", type=int, default=100)
     args = parser.parse_args()
     if not 1 <= args.limit <= 1000:
@@ -35,7 +36,7 @@ def main():
                 raise RuntimeError("Use restricted application credentials")
             records = session.scalars(
                 select(BusinessRecord)
-                .where(BusinessRecord.id.in_(eligible_ids(CATO_DIRECTORY)))
+                .where(BusinessRecord.id.in_(eligible_ids(args.directory_url)))
                 .order_by(BusinessRecord.id)
                 .limit(args.limit + 1)
             ).all()
@@ -54,6 +55,10 @@ def main():
             ):
                 emails_by_business[business_id].append(email)
             report = []
+            by_domain = defaultdict(list)
+            for record in selected:
+                if record.website_domain:
+                    by_domain[record.website_domain].append(str(record.id))
             for record in selected:
                 suggestion = None
                 if not record.geographic_conflicts:
@@ -63,11 +68,12 @@ def main():
                 domains = off_host_email_domains(
                     record.website, emails_by_business[record.id]
                 )
-                if suggestion or domains:
+                if suggestion or domains or not record.address:
                     report.append(
                         {
                             "business_id": str(record.id),
                             "name": record.name,
+                            "missing_address": not bool(record.address),
                             "current_city": record.city,
                             "current_state": record.state,
                             "current_country_code": record.country_code,
@@ -85,6 +91,11 @@ def main():
                         "read_only": True,
                         "records_reviewed": min(len(records), args.limit),
                         "truncated": len(records) > args.limit,
+                        "shared_domains_in_sample": {
+                            domain: ids
+                            for domain, ids in by_domain.items()
+                            if len(ids) > 1
+                        },
                         "suggestions": report,
                     },
                     ensure_ascii=False,

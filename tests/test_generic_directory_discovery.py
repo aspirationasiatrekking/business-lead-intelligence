@@ -54,3 +54,23 @@ def test_limit_and_loop():
 
     assert len(discover_generic(BASE, fetch, 1)) == 1
     assert calls == [BASE]
+
+
+def test_decorative_website_label_is_not_a_business():
+    html = '<a href="https://one.example.org">Website ↗</a>'
+    assert discover_generic(BASE, lambda _: html, 5) == []
+
+
+def test_nested_link_uses_member_heading():
+    html = """<article><h2>First Travel</h2><div class="member-button">
+    <a href="https://one.example.org">Website ↗</a></div></article>"""
+    result = discover_generic(BASE, lambda _: html, 5)
+    assert [row.name for row in result] == ["First Travel"]
+
+
+def test_same_name_and_host_variants_but_preserve_distinct_names():
+    html = """<a href="http://one.example.org">First Travel</a>
+    <a href="https://www.one.example.org/contact">First Travel</a>
+    <a href="https://one.example.org/other">Second Travel</a>"""
+    result = discover_generic(BASE, lambda _: html, 5)
+    assert [row.name for row in result] == ["First Travel", "Second Travel"]

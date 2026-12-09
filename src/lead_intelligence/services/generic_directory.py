@@ -45,7 +45,9 @@ def _name(text: str) -> str | None:
     text = " ".join(text.split())
     if not 2 <= len(text) <= 250 or not any(c.isalpha() for c in text):
         return None
-    if _GENERIC.fullmatch(text) or text.lower().startswith(
+    # Decorative link arrows must not turn a generic label into a name.
+    label = text.strip(" ↗↘→←↑↓»›«‹➜➔⤴⤢\ufe0f")
+    if _GENERIC.fullmatch(label) or text.lower().startswith(
         ("http://", "https://", "www.")
     ):
         return None
@@ -157,16 +159,17 @@ def _context(anchor):
             re.search(r"member|company|business|listing|card|profile", str(c), re.I)
             for c in parent.get("class", [])
         ):
-            heading = parent.select_one("h2,h3,h4,th,strong")
-            if heading:
+            for heading in parent.select("h2,h3,h4,th,strong")[:20]:
                 name = _name(heading.get_text(" ", strip=True))
                 if name:
                     return name
             if parent.name == "tr":
                 cell = parent.select_one("td")
                 if cell:
-                    return _name(cell.get_text(" ", strip=True))
-            break
+                    name = _name(cell.get_text(" ", strip=True))
+                    if name:
+                        return name
+            # Keep looking past nested button wrappers for the member heading.
     return None
 
 
@@ -184,10 +187,10 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
         if (
             name
             and website
-            and (name.casefold(), website) not in seen
+            and (name.casefold(), _host(website)) not in seen
             and len(candidates) < limit
         ):
-            seen.add((name.casefold(), website))
+            seen.add((name.casefold(), _host(website)))
             candidates.append(DirectoryCandidate(name, website, source))
 
     url = source
