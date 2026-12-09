@@ -35,6 +35,7 @@ from src.lead_intelligence.database.repositories.search import (
     SearchRepository,
     signature_conditions,
 )
+from src.lead_intelligence.models.directory_request import generic_directory_enabled
 
 router = APIRouter(
     prefix="/api/v1",
@@ -185,7 +186,10 @@ def require_directory_enabled() -> None:
 
 @router.get("/directories/capability")
 def directory_capability() -> dict[str, bool]:
-    return {"enabled": directory_enabled()}
+    result = {"enabled": directory_enabled()}
+    if generic_directory_enabled():
+        result["generic"] = True
+    return result
 
 
 @router.post("/directories/check", dependencies=[Depends(require_directory_enabled)])

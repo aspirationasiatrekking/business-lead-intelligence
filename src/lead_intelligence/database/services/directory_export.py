@@ -16,7 +16,10 @@ from src.lead_intelligence.database.services.location_export import MAX_EXPORT_R
 from src.lead_intelligence.database.validation import validate_business_city
 from src.lead_intelligence.exporters.csv_exporter import export_businesses_to_csv
 from src.lead_intelligence.exporters.excel_exporter import export_businesses_to_excel
-from src.lead_intelligence.models.directory_request import DirectoryRequest
+from src.lead_intelligence.models.directory_request import (
+    CATO_DIRECTORY,
+    validate_public_directory_url,
+)
 from src.lead_intelligence.services.contact_relevance import prioritize_website_emails
 from src.lead_intelligence.utils.country_utils import validate_country_code
 
@@ -29,10 +32,13 @@ def eligible_ids(directory_url: str | None = None):
         .where(SearchJobRecord.status.in_(("completed", "partial")))
     )
     if directory_url is not None:
+        url = directory_url.strip()
+        if url == CATO_DIRECTORY + "/":
+            url = CATO_DIRECTORY
+        validate_public_directory_url(url)
         statement = statement.where(
             SearchQueryRecord.discovery_type == "website_directory",
-            SearchQueryRecord.directory_url
-            == DirectoryRequest(directory_url).directory_url,
+            SearchQueryRecord.directory_url == url,
         )
     return statement
 

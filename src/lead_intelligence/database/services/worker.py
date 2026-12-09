@@ -27,6 +27,7 @@ from src.lead_intelligence.models.directory_request import DirectoryRequest
 from src.lead_intelligence.models.search_request import SearchRequest
 from src.lead_intelligence.search.request_guard import guard_serper_requests
 from src.lead_intelligence.services.directory_pipeline import extract_directory
+from src.lead_intelligence.services.live_directory import DirectoryResponseError
 
 # Separate from the persistent business-deduplication transaction lock.
 WORKER_LOCK = 731605220
@@ -133,6 +134,10 @@ class WorkerJobRunner(DatabaseJobRunner):
         if isinstance(request, DirectoryRequest):
             try:
                 return self._run_directory(job_id, request)
+            except DirectoryResponseError as exc:
+                self._fail(job_id, "directory")
+                print(f"Directory response rejected: {exc}", flush=True)
+                return "failed"
             except Exception:
                 self._fail(job_id, "directory")
                 raise
