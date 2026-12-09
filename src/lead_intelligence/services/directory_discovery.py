@@ -14,8 +14,12 @@ MAX_HTML_BYTES = 5 * 1024 * 1024
 @dataclass(frozen=True, slots=True)
 class DirectoryCandidate:
     name: str
-    website: str
+    website: str | None
     source_url: str
+    address: str | None = None
+    emails: tuple[str, ...] = ()
+    phone_numbers: tuple[str, ...] = ()
+    evidence_url: str | None = None
 
 
 def _host(url: str) -> str:

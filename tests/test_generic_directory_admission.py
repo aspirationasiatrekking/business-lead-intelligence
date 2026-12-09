@@ -39,3 +39,22 @@ def test_generic_rejects_unsafe_syntax(monkeypatch, url):
     monkeypatch.setenv("BLI_GENERIC_DIRECTORIES", "1")
     with pytest.raises(ValueError):
         DirectoryRequest(url)
+
+
+def test_filtered_public_url(monkeypatch):
+    monkeypatch.setenv("BLI_GENERIC_DIRECTORIES", "1")
+    url = (
+        "https://nidhi.tourism.gov.in/home/directory"
+        "?stateCode=DL&categoryCode=02&pageno=3"
+    )
+    assert DirectoryRequest(url).directory_url == url
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["stateCode=DL&token=secret", "page=2&page=3", "page=two", "city=%2f", "next=evil"],
+)
+def test_query_filter_rejections(monkeypatch, query):
+    monkeypatch.setenv("BLI_GENERIC_DIRECTORIES", "1")
+    with pytest.raises(ValueError):
+        DirectoryRequest("https://registry.example.gov.in/directory?" + query)

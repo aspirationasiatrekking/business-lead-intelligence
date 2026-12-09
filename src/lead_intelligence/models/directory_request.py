@@ -74,6 +74,52 @@ def generic_directory_enabled() -> bool:
     return os.getenv("BLI_GENERIC_DIRECTORIES", "0") == "1"
 
 
+# Public listing filters only. Never admit credentials, redirect targets or
+# arbitrary query expressions. Keep the existing HTTPS host/path policy.
+_PAGE_KEYS = {"page", "p", "pageno", "offset", "start", "limit"}
+_FILTER_KEYS = {
+    "state",
+    "statecode",
+    "category",
+    "categorycode",
+    "subcategory",
+    "country",
+    "countrycode",
+    "city",
+    "citycode",
+    "region",
+    "regioncode",
+    "district",
+    "districtcode",
+    "type",
+    "industry",
+}
+
+
+def _valid_listing_query(query: str) -> bool:
+    if not query:
+        return True
+    parts = query.split("&")
+    if len(query) > 512 or len(parts) > 8:
+        return False
+    seen = set()
+    for part in parts:
+        key, sep, value = part.partition("=")
+        key = key.lower()
+        if not sep or key in seen:
+            return False
+        seen.add(key)
+        if key in _PAGE_KEYS:
+            if not re.fullmatch(r"[0-9]{1,6}", value):
+                return False
+        elif key in _FILTER_KEYS:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+                return False
+        else:
+            return False
+    return True
+
+
 def validate_public_directory_url(url: str) -> str:
     """Conservative HTTPS admission; DNS is checked at connection time."""
     if not isinstance(url, str) or not 9 <= len(url) <= 2048:
@@ -90,10 +136,7 @@ def validate_public_directory_url(url: str) -> str:
         parsed.scheme != "https"
         or parsed.fragment
         or "#" in url
-        or (
-            parsed.query
-            and not re.fullmatch(r"(?:page|p|offset|start)=[0-9]{1,6}", parsed.query)
-        )
+        or not _valid_listing_query(parsed.query)
         or "\\" in url
     ):
         raise ValueError("Invalid directory URL")

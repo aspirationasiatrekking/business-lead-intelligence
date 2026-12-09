@@ -79,9 +79,12 @@ def extract_directory(
         listing = discover_live_directory(url, limit=limit)
     locks = {}
 
-    def host(website: str) -> str:
+    def host(website: str | None) -> str:
         return (
-            (urlsplit(website).hostname or "").lower().rstrip(".").removeprefix("www.")
+            (urlsplit(website or "").hostname or "")
+            .lower()
+            .rstrip(".")
+            .removeprefix("www.")
         )
 
     for candidate in listing.candidates:
@@ -96,20 +99,44 @@ def extract_directory(
         index, candidate = item
 
         def original():
+            evidence = candidate.evidence_url or candidate.source_url
             return Business(
                 name=candidate.name,
                 website=candidate.website,
-                source_urls=[candidate.source_url],
+                address=candidate.address,
+                emails=list(candidate.emails),
+                phone_numbers=list(candidate.phone_numbers),
+                source_urls=list(dict.fromkeys([candidate.source_url, evidence])),
+                email_sources={value: [evidence] for value in candidate.emails},
+                phone_sources={value: [evidence] for value in candidate.phone_numbers},
             )
 
         business = original()
         failures = []
         try:
-            with locks[host(candidate.website)]:
-                ContactDiscoveryService(enrich_geography=True).discover(business)
+            if candidate.website:
+                with locks[host(candidate.website)]:
+                    ContactDiscoveryService(enrich_geography=True).discover(business)
+                if (
+                    candidate.emails or candidate.phone_numbers
+                ) and business.extraction_status in (
+                    ExtractionStatus.FAILED,
+                    ExtractionStatus.NO_CONTACTS,
+                ):
+                    business.extraction_status = ExtractionStatus.PARTIAL
+            else:
+                business.extraction_status = (
+                    ExtractionStatus.SUCCESS
+                    if business.emails or business.phone_numbers
+                    else ExtractionStatus.NO_WEBSITE
+                )
         except Exception as exc:
             business = original()
-            business.extraction_status = ExtractionStatus.FAILED
+            business.extraction_status = (
+                ExtractionStatus.PARTIAL
+                if business.emails or business.phone_numbers
+                else ExtractionStatus.FAILED
+            )
             failures.append((index, "contact_discovery", type(exc).__name__))
         try:
             LeadScoringService().evaluate_business(business)
