@@ -1,5 +1,6 @@
 """Dispatch approved directories through bounded, secure adapters."""
 
+import logging
 import time
 import zlib
 
@@ -20,7 +21,10 @@ from src.lead_intelligence.services.directory_discovery import (
     MAX_HTML_BYTES,
     discover_candidates,
 )
-from src.lead_intelligence.services.generic_directory import discover_generic
+from src.lead_intelligence.services.generic_directory import (
+    DirectoryChallengeError,
+    discover_generic,
+)
 from src.lead_intelligence.services.wild_apricot_directory import (
     MAX_RESPONSE_BYTES,
     WildApricotPreview,
@@ -108,6 +112,8 @@ def discover_live_directory(source_url: str, *, limit: int = 100) -> WildApricot
     deadline = time.monotonic() + REQUEST_SECONDS
     try:
         return _discover_request(request, deadline)
+    except DirectoryChallengeError as exc:
+        raise DirectoryResponseError(str(exc)) from exc
     except DownloadDeadlineExceeded as exc:
         raise DirectoryResponseError("Directory download deadline exceeded") from exc
     except UnsafeDestinationError as exc:
@@ -203,7 +209,26 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
             ) as response:
                 return _read_listing(response, deadline, html=True)
 
-        candidates = discover_generic(request.directory_url, fetch, request.max_results)
+        def fetch_profile(url: str) -> str | None:
+            try:
+                return fetch(url)
+            except (
+                DirectoryResponseError,
+                DownloadDeadlineExceeded,
+                UnsafeDestinationError,
+                httpx.RequestError,
+            ) as exc:
+                logging.getLogger(__name__).warning(
+                    "Directory profile enrichment skipped (%s)", type(exc).__name__
+                )
+                return None
+
+        candidates = discover_generic(
+            request.directory_url,
+            fetch,
+            request.max_results,
+            fetch_profile=fetch_profile,
+        )
     if not candidates:
         raise DirectoryResponseError(
             "No candidate businesses found in supported static HTML"
