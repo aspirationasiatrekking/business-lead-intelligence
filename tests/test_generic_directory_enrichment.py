@@ -65,3 +65,29 @@ def test_geographic_path_normalizes_local_phone():
     assert rows[1].phone_numbers == ("+862885593923",)
     rows = discover_generic(BASE, lambda _: html, 10)
     assert all(not row.phone_numbers for row in rows)
+
+
+def test_labelled_profile_with_membership_suffix_and_local_phone():
+    base = "https://association.example.in/members"
+    detail = """<article><h4>First Travel (Allied - 123)</h4>
+    <div role="tabpanel"><h4>Email: <a href="mailto:info@example.org">Email</a></h4>
+    <h4>Mobile: <a href="tel:/9812345678">9812345678</a></h4>
+    <h4>Website: <a href="https://travel.example.org/">Website</a></h4>
+    <h4>Address: 10 Market Road, New Delhi, India</h4></div></article>
+    <footer><a href="mailto:publisher@example.org">Publisher</a></footer>"""
+    (row,) = discover_generic(base, lambda _: HTML, 1, fetch_profile=lambda _: detail)
+    assert row.name == "First Travel"
+    assert row.emails == ("info@example.org",)
+    assert row.phone_numbers == ("+919812345678",)
+    assert row.website == "https://travel.example.org"
+    assert row.address == "10 Market Road"
+    assert row.evidence_url == PROFILE.replace(".org/", ".in/")
+
+
+def test_labelled_profile_rejects_second_business_heading():
+    detail = """<article><h4>First Travel (Allied - 123)</h4>
+    <h4>Other Travel</h4><h4>Email: <a href="mailto:other@example.org">Email</a></h4>
+    </article>"""
+    (row,) = discover_generic(BASE, lambda _: HTML, 1, fetch_profile=lambda _: detail)
+    assert row.emails == ()
+    assert row.evidence_url == BASE
