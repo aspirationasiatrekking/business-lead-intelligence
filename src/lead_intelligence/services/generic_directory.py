@@ -1,5 +1,6 @@
 """Bounded heuristic discovery of public static business directories."""
 
+import json
 import re
 from collections.abc import Callable
 from urllib.parse import urljoin, urlsplit
@@ -16,6 +17,17 @@ from src.lead_intelligence.services.directory_discovery import (
 MAX_LISTINGS = 5
 MAX_PROFILES = 20
 MAX_ANCHORS = 2000
+MAX_JSONLD_BYTES = 256 * 1024
+MAX_JSONLD_NODES = 1000
+_ORGANIZATION_TYPES = {
+    "Organization",
+    "LocalBusiness",
+    "TravelAgency",
+    "Corporation",
+    "TouristInformationCenter",
+    "LodgingBusiness",
+    "Hotel",
+}
 _GENERIC = re.compile(
     r"(?:visit (?:our |the )?website|website|web site|"
     r"view (?:profile|details)|read more|learn more|click here|"
@@ -58,15 +70,83 @@ def _external(base: str, href: str) -> str | None:
     return None
 
 
-def _page(html: str):
+def _types(node):
+    values = node.get("@type", [])
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, list):
+        return set()
+    return {
+        value.removeprefix("https://schema.org/").removeprefix("http://schema.org/")
+        for value in values
+        if isinstance(value, str)
+    }
+
+
+def _structured_candidates(soup, base: str):
+    """Use explicit organizations inside ItemList, not publisher/site metadata."""
+    remaining_bytes = MAX_JSONLD_BYTES
+    remaining_nodes = MAX_JSONLD_NODES
+    for script in soup.find_all("script", type="application/ld+json", limit=20):
+        raw = script.string
+        if not isinstance(raw, str):
+            continue
+        size = len(raw.encode("utf-8"))
+        if size > remaining_bytes:
+            continue
+        remaining_bytes -= size
+        try:
+            root = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        stack = [root]
+        while stack and remaining_nodes:
+            remaining_nodes -= 1
+            node = stack.pop()
+            if isinstance(node, list):
+                available = max(0, remaining_nodes - len(stack))
+                stack.extend(reversed(node[:available]))
+                continue
+            if not isinstance(node, dict):
+                continue
+            graph = node.get("@graph")
+            if isinstance(graph, list):
+                stack.append(graph)
+            if "ItemList" not in _types(node):
+                continue
+            items = node.get("itemListElement")
+            if not isinstance(items, list):
+                continue
+            for entry in items[:remaining_nodes]:
+                remaining_nodes -= 1
+                if not isinstance(entry, dict):
+                    continue
+                item = entry.get("item") if "ListItem" in _types(entry) else entry
+                if not isinstance(item, dict) or not (
+                    _types(item) & _ORGANIZATION_TYPES
+                ):
+                    continue
+                label, href = item.get("name"), item.get("url")
+                if isinstance(label, str) and isinstance(href, str):
+                    name, website = _name(label), _external(base, href)
+                    if name and website:
+                        yield name, website
+        if not remaining_nodes:
+            break
+
+
+def _page(html: str, *, structured_base: str | None = None):
     soup = BeautifulSoup(html, "html.parser")
     next_link = soup.select_one('a[rel~="next"], link[rel~="next"]')
     href = next_link.get("href") if next_link else None
+    structured = (
+        list(_structured_candidates(soup, structured_base)) if structured_base else []
+    )
     for node in soup(
         ["script", "style", "template", "nav", "footer", "header", "aside", "form"]
     ):
         node.decompose()
-    return soup, href if isinstance(href, str) else None
+    return soup, href if isinstance(href, str) else None, structured
 
 
 def _context(anchor):
@@ -115,7 +195,7 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
         if not url or url in visited or len(candidates) >= limit:
             break
         visited.add(url)
-        soup, next_href = _page(fetch(url))
+        soup, next_href, structured = _page(fetch(url), structured_base=url)
         for anchor in soup.select("a[href]")[:MAX_ANCHORS]:
             href = anchor.get("href")
             if (
@@ -148,6 +228,8 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
                     and len(profiles) < MAX_PROFILES
                 ):
                     profiles.setdefault(profile, _context(anchor) or text)
+        for name, website in structured:
+            add(name, website)
         url = _internal(url, next_href) if next_href else None
 
     for profile, name in profiles.items():
@@ -156,7 +238,7 @@ def discover_generic(source: str, fetch: Callable[[str], str], limit: int):
         if profile in visited:
             continue
         visited.add(profile)
-        soup, _ = _page(fetch(profile))
+        soup, _, _ = _page(fetch(profile))
         heading = soup.select_one("h1")
         name = name or (_name(heading.get_text(" ", strip=True)) if heading else None)
         # Only explicitly labelled website links on profile pages.

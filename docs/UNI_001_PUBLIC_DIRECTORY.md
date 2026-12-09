@@ -30,3 +30,28 @@ Verify locally: Ruff, full Python suite, PostgreSQL smoke tests, frontend tests 
 build, then several previously unseen public sites with known expected listings.
 Verify both API and worker feature flags and reject private destinations. Browser
 fallback and real-site validation are separate release gates.
+
+## Structured metadata supplement (UNI-003 candidate)
+
+After visible listing links, inspect bounded inline JSON-LD ItemList records for
+explicitly typed organizations with names and external website URLs. No script
+execution, external JSON-LD contexts, arbitrary JavaScript objects or publisher
+metadata. At most 20 script tags, 256 KiB of accepted JSON per listing and 1,000
+traversed nodes. Existing candidate filtering and result limits still apply.
+Structured metadata is untrusted and needs the same human review as HTML links.
+
+## Browser rendering release gate (pending)
+
+Do not start Chromium on the trusted database worker with unrestricted network
+access. Playwright routing alone is not an outbound security boundary. Before
+implementing dynamic rendering, provision a separate restricted Linux renderer
+with no database or API credentials, an isolated filesystem, non-root sandbox,
+and deny-by-default network egress. Only a bounded HTTP broker may reach public
+validated destinations using connection-level DNS pinning and peer verification.
+Block direct DNS, UDP, WebSocket and private/loopback/link-local connections;
+validate redirects and subresources at the broker. Enforce CPU, memory, process,
+response, request-count and wall-clock limits, and destroy contexts after each job.
+Test DNS rebinding, redirects, service workers, WebRTC and browser escape routes
+in the actual deployment environment before enabling fallback. Keep it off for
+access-denied, rate-limited, unsafe, authentication and CAPTCHA responses.
+No browser runtime or fallback is introduced in this patch.
