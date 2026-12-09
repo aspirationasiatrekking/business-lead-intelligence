@@ -102,10 +102,41 @@ def test_directory_and_actual_location_query_shapes():
         {"country_code": "ZZ"},
         {"country_code": "NP", "city": "\x00"},
         {"country_code": "others", "city": "London"},
-        {"directory_url": "https://example.com"},
+        {"directory_url": "https://127.0.0.1"},
         {"directory_url": CATO_DIRECTORY, "country_code": "AU"},
     ],
 )
 def test_filtered_export_rejects_invalid_filters(filters):
     with pytest.raises(PersistenceValidationError):
         filtered_statement(**filters)
+
+
+def test_expected_directory_response_failure_returns_failed():
+    from src.lead_intelligence.services.live_directory import DirectoryResponseError
+
+    runner = GuardedJobRunner(MagicMock(), pipeline=MagicMock())
+    request = DirectoryRequest(CATO_DIRECTORY, 5)
+    job_id = uuid4()
+    with (
+        patch.object(runner, "_claim", return_value=request),
+        patch.object(
+            runner, "_run_directory", side_effect=DirectoryResponseError("Rejected")
+        ),
+        patch.object(runner, "_fail") as fail,
+    ):
+        assert runner.run(job_id) == "failed"
+    fail.assert_called_once_with(job_id, "directory")
+
+
+def test_unexpected_directory_failure_still_propagates():
+    runner = GuardedJobRunner(MagicMock(), pipeline=MagicMock())
+    request = DirectoryRequest(CATO_DIRECTORY, 5)
+    job_id = uuid4()
+    with (
+        patch.object(runner, "_claim", return_value=request),
+        patch.object(runner, "_run_directory", side_effect=RuntimeError("Lost lock")),
+        patch.object(runner, "_fail") as fail,
+        pytest.raises(RuntimeError, match="Lost lock"),
+    ):
+        runner.run(job_id)
+    fail.assert_called_once_with(job_id, "directory")

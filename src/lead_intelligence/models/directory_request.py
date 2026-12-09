@@ -1,4 +1,4 @@
-"""Exact, operator-reviewed directory allowlist shared by API and worker."""
+"""Directory URL admission shared by API and worker."""
 
 import json
 import os
@@ -70,6 +70,36 @@ def html_directory_registry() -> dict[str, str]:
     return registry
 
 
+def generic_directory_enabled() -> bool:
+    return os.getenv("BLI_GENERIC_DIRECTORIES", "0") == "1"
+
+
+def validate_public_directory_url(url: str) -> str:
+    """Conservative HTTPS admission; DNS is checked at connection time."""
+    if not isinstance(url, str) or not 9 <= len(url) <= 2048:
+        raise ValueError("Invalid directory URL")
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        raise ValueError("Invalid directory URL")
+    parsed = urlsplit(url)
+    path = parsed.path or "/"
+    # Reuse strict host/path validation, allowing root pages and numeric pagination.
+    validate_html_directory_url(
+        f"https://{parsed.netloc}{path if path != '/' else '/members'}"
+    )
+    if (
+        parsed.scheme != "https"
+        or parsed.fragment
+        or "#" in url
+        or (
+            parsed.query
+            and not re.fullmatch(r"(?:page|p|offset|start)=[0-9]{1,6}", parsed.query)
+        )
+        or "\\" in url
+    ):
+        raise ValueError("Invalid directory URL")
+    return url
+
+
 def approved_directory_urls() -> tuple[str, ...]:
     return (CATO_DIRECTORY, *sorted(html_directory_registry()))
 
@@ -86,7 +116,9 @@ class DirectoryRequest:
         if url == CATO_DIRECTORY + "/":
             url = CATO_DIRECTORY
         if url not in approved_directory_urls():
-            raise ValueError("Unsupported directory URL; operator review required")
+            if not generic_directory_enabled():
+                raise ValueError("Unsupported directory URL; operator review required")
+            validate_public_directory_url(url)
         if type(self.max_results) is not int or not 1 <= self.max_results <= 100:
             raise ValueError("Max results must be between 1 and 100")
         object.__setattr__(self, "directory_url", url)

@@ -4,7 +4,10 @@ from src.lead_intelligence.extractors.contact_extractor import (
     normalize_phone_number,
 )
 from src.lead_intelligence.models.business import Business
-from src.lead_intelligence.models.directory_request import approved_directory_urls
+from src.lead_intelligence.models.directory_request import (
+    approved_directory_urls,
+    generic_directory_enabled,
+)
 from src.lead_intelligence.models.extraction_status import ExtractionStatus
 from src.lead_intelligence.utils.business_identity import normalize_serper_cid
 from src.lead_intelligence.utils.url_utils import normalize_website_url
@@ -148,6 +151,12 @@ class BusinessDeduplicationService:
                     first.source_urls + second.source_urls
                 )
             )
+            if generic_directory_enabled() and not (first_cid and second_cid):
+                # Unregistered directory identities may share a business domain.
+                directory = directory or any(
+                    source and self.normalize_domain(source) != first_domain
+                    for source in first.source_urls + second.source_urls
+                )
             if directory and (not first.address or not second.address):
                 return self.normalize_text(first.name) == self.normalize_text(
                     second.name

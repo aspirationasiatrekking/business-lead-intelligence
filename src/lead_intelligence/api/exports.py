@@ -180,12 +180,12 @@ def directory_list(session: SessionDep):
         .join(SearchResultRecord, SearchResultRecord.job_id == SearchJobRecord.id)
         .where(
             SearchQueryRecord.discovery_type == "website_directory",
-            SearchQueryRecord.directory_url.in_(urls),
             SearchJobRecord.status.in_(("completed", "partial")),
         )
         .group_by(SearchQueryRecord.directory_url)
     )
     counts = dict(session.execute(statement).all())
+    urls = tuple(dict.fromkeys((*urls, *sorted(url for url in counts if url))))
     return [
         {"directory_url": url, "business_count": counts.get(url, 0)} for url in urls
     ]

@@ -109,3 +109,34 @@ def test_unsupported_encoding():
 def test_unsupported_content_type():
     with pytest.raises(ValueError, match="content type"):
         run(listing(), content_type="text/html")
+
+
+def test_large_html_has_separate_bounded_decoded_limit():
+    raw = b"x" * (live.MAX_RESPONSE_BYTES + 1)
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                headers={"content-type": "text/html", "content-encoding": "gzip"},
+                stream=Body(gzip.compress(raw)),
+            )
+        )
+    ) as client:
+        with client.stream("GET", "https://example.org") as response:
+            assert live._read_listing(response, float("inf"), html=True) == raw.decode()
+
+
+def test_html_decoded_limit_is_still_enforced():
+    raw = b"x" * (live.MAX_HTML_DECODED_BYTES + 1)
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                headers={"content-type": "text/html", "content-encoding": "gzip"},
+                stream=Body(gzip.compress(raw)),
+            )
+        )
+    ) as client:
+        with client.stream("GET", "https://example.org") as response:
+            with pytest.raises(live.DirectoryResponseError, match="size limit"):
+                live._read_listing(response, float("inf"), html=True)
