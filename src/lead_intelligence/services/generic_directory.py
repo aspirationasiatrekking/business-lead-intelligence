@@ -25,6 +25,7 @@ from src.lead_intelligence.services.directory_pagination import (
     next_listing_url,
     pagination_links,
 )
+from src.lead_intelligence.services.postal_geography import explicit_address_country
 
 MAX_LISTINGS = 20
 MAX_PROFILES = 100
@@ -247,6 +248,9 @@ def _embedded_candidates(soup, base: str):
 
 
 def _page(html: str, *, structured_base: str | None = None, keep_profile_schema=False):
+    # Escape malformed numeric references so html.parser cannot swallow
+    # subsequent markup. Valid numeric references remain untouched.
+    html = re.sub(r"&#(?![0-9]|[xX][0-9a-fA-F])", "&amp;#", html)
     soup = BeautifulSoup(html, "html.parser")
     if _challenge(soup):
         raise DirectoryChallengeError(
@@ -564,8 +568,79 @@ def _class_field(node, suffixes):
     return matches[0] if len(matches) == 1 else None
 
 
+def _panel_records(soup, base, source):
+    """Recognize repeated panels with a distinct identity and contact footer."""
+    groups = defaultdict(list)
+    for panel in soup.select("div.panel", limit=MAX_ANCHORS):
+        if panel.find_parent(class_="panel") or panel.find_parent(class_="modal"):
+            continue
+        if panel.find(class_="panel"):
+            continue
+        header = panel.find(class_="panel-heading", recursive=False)
+        body = panel.find(class_="panel-body", recursive=False)
+        footer = panel.find(class_="panel-footer", recursive=False)
+        if header is None or body is None or footer is None:
+            continue
+        fields = header.select(".panel-title, h2, h3, h4, h5, span", limit=20)
+        names = {
+            name
+            for field in fields
+            if (name := _name(field.get_text(" ", strip=True)))
+            and not field.find(["span", "h2", "h3", "h4", "h5"])
+        }
+        if len(names) != 1:
+            continue
+        name = next(iter(names))
+        # Require explicit email evidence in the header. Never treat the body
+        # description, logo path or neighboring panel as identity evidence.
+        emails = extract_emails(header.get_text(" ", strip=True))[:10]
+        if not emails or not re.search(
+            r"\be-?mail\s*:", header.get_text(" ", strip=True), re.I
+        ):
+            continue
+        groups[id(panel.parent)].append((footer, name, emails))
+    for records in groups.values():
+        if len({record[1].casefold() for record in records}) < 2:
+            continue
+        for footer, name, emails in records:
+            # This layout uses a first bold address field and a separate
+            # labelled phone field. Reject ambiguous or empty address fields.
+            fields = footer.select("b, strong, address", limit=20)
+            address = None
+            if fields:
+                first = fields[0].get_text(" ", strip=True)
+                if not re.match(
+                    r"^(?:phone|telephone|tel|mobile|fax|email|e-mail|website)\s*:",
+                    first,
+                    re.I,
+                ) and (fields[0].name == "address" or any(c.isdigit() for c in first)):
+                    address = _address_text(first)
+            # Do not infer a national numbering plan from the source host.
+            # An explicit country in the address can supply the region.
+            region = explicit_address_country(address)
+            _, phones, _, website = _contact_fields(footer, base, name, region=region)
+            found_phones = list(phones)
+            for field in fields:
+                value = field.get_text(" ", strip=True)
+                match = re.match(r"^(?:phone|telephone|tel|mobile)\s*:\s*", value, re.I)
+                if match and len(value) <= 160:
+                    found_phones.extend(
+                        extract_phone_numbers(value[match.end() :], region=region)
+                    )
+            yield DirectoryCandidate(
+                name,
+                website,
+                source,
+                address,
+                tuple(emails),
+                tuple(dict.fromkeys(found_phones))[:10],
+                base,
+            )
+
+
 def _semantic_records(soup, base, source, profile_links=None):
     """Recognize header-labelled tables and repeated named article records."""
+    yield from _panel_records(soup, base, source)
     name_headers = {
         "agency",
         "agency name",

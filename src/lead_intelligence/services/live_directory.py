@@ -5,6 +5,7 @@ import time
 import zlib
 from collections import Counter
 from dataclasses import asdict
+from email.message import Message
 
 import httpx
 from bs4 import BeautifulSoup
@@ -117,11 +118,43 @@ def _read_listing(
             raise DirectoryResponseError("Truncated gzip directory response")
     except zlib.error as exc:
         raise DirectoryResponseError("Invalid gzip directory response") from exc
-    check_download_deadline(deadline)
+        check_download_deadline(deadline)
+
+    charset = "utf-8-sig"
+
+    if html:
+        message = Message()
+        message["Content-Type"] = response.headers.get("content-type", "")
+        declared = message.get_content_charset()
+
+        supported_charsets = {
+            "utf-8": "utf-8-sig",
+            "utf8": "utf-8-sig",
+            "utf-8-sig": "utf-8-sig",
+            "iso-8859-1": "cp1252",
+            "latin-1": "cp1252",
+            "latin1": "cp1252",
+            "windows-1252": "cp1252",
+            "cp1252": "cp1252",
+            "ascii": "ascii",
+            "us-ascii": "ascii",
+        }
+
+        if content.startswith(b"\xef\xbb\xbf"):
+            charset = "utf-8-sig"
+        elif declared is not None:
+            charset = supported_charsets.get(declared.lower())
+
+            if charset is None:
+                raise DirectoryResponseError("Unsupported directory character encoding")
+
     try:
-        return content.decode("utf-8-sig")
+        decoded = content.decode(charset)
     except UnicodeDecodeError as exc:
         raise DirectoryResponseError("Invalid directory text encoding") from exc
+
+    check_download_deadline(deadline)
+    return decoded
 
 
 def discover_live_directory(source_url: str, *, limit: int = 100) -> WildApricotPreview:
