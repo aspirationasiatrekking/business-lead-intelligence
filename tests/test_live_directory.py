@@ -140,3 +140,39 @@ def test_html_decoded_limit_is_still_enforced():
         with client.stream("GET", "https://example.org") as response:
             with pytest.raises(live.DirectoryResponseError, match="size limit"):
                 live._read_listing(response, float("inf"), html=True)
+
+
+@pytest.mark.parametrize("status", [301, 403, 429, 500])
+def test_later_generic_page_rejection_keeps_first_page(monkeypatch, status):
+    monkeypatch.setenv("BLI_GENERIC_DIRECTORIES", "1")
+    monkeypatch.delenv("BLI_HTML_DIRECTORIES", raising=False)
+    monkeypatch.setattr(live.time, "sleep", lambda _: None)
+    base = "https://directory.example.org/country/uk/"
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if str(request.url) == base:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                stream=Body(
+                    b'<a href="https://travel.example.net">First Travel</a>'
+                    b'<a rel="next" href="?page=2">Next</a>'
+                ),
+            )
+        return httpx.Response(
+            status,
+            headers={
+                "content-type": "text/html",
+                "location": "https://other.example.org/",
+            },
+            stream=Body(b"Rejected"),
+        )
+
+    with patch.object(live, "create_secure_client") as factory:
+        factory.return_value = httpx.Client(transport=httpx.MockTransport(handler))
+        result = live.discover_live_directory(base, limit=10)
+    assert [row.name for row in result.candidates] == ["First Travel"]
+    assert calls == [base, base + "?page=2"]
+    assert result.warnings
