@@ -22,6 +22,7 @@ class DirectoryExtraction:
     parsed_count: int
     businesses: list[Business]
     processing_failures: list[tuple[int, str, str]]
+    warnings: tuple[str, ...] = ()
 
     def summary(self) -> dict:
         return {
@@ -36,6 +37,7 @@ class DirectoryExtraction:
                 Counter(b.extraction_status.value for b in self.businesses)
             ),
             "processing_failures": self.processing_failures,
+            "warnings": list(self.warnings),
         }
 
 
@@ -187,4 +189,5 @@ def extract_directory(
         listing.parsed_count,
         [business for business, _ in results],
         [failure for _, failures in results for failure in failures],
+        listing.warnings,
     )

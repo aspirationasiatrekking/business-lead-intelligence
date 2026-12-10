@@ -98,12 +98,14 @@ def save_directory_result(
         "ambiguous_matches": ambiguous,
         "extraction_counts": result.summary()["extraction_counts"],
     }
+    if result.warnings:
+        job.warnings = [*(job.warnings or []), *result.warnings]
     if ambiguous:
         job.warnings = [
             *(job.warnings or []),
             "Ambiguous business identities kept separate.",
         ]
-    partial = bool(failures or ambiguous) or any(
+    partial = bool(failures or ambiguous or result.warnings) or any(
         b.extraction_status in (ExtractionStatus.FAILED, ExtractionStatus.PARTIAL)
         for b in businesses
     )

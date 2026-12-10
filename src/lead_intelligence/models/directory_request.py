@@ -76,7 +76,10 @@ def generic_directory_enabled() -> bool:
 
 # Public listing filters only. Never admit credentials, redirect targets or
 # arbitrary query expressions. Keep the existing HTTPS host/path policy.
-_PAGE_KEYS = {"page", "p", "pageno", "offset", "start", "limit"}
+PAGINATION_POSITION_KEYS = frozenset(
+    {"page", "p", "paged", "pageno", "offset", "start"}
+)
+_PAGE_KEYS = PAGINATION_POSITION_KEYS | {"limit"}
 _FILTER_KEYS = {
     "state",
     "statecode",

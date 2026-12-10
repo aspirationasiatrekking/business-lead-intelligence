@@ -74,3 +74,21 @@ def test_same_name_and_host_variants_but_preserve_distinct_names():
     <a href="https://one.example.org/other">Second Travel</a>"""
     result = discover_generic(BASE, lambda _: html, 5)
     assert [row.name for row in result] == ["First Travel", "Second Travel"]
+
+
+def test_repeated_plain_div_cards_use_linked_business_heading():
+    html = """<main><div class="grid">
+    <div class="rounded"><div><h3><a href="/vendor/one">First Travel</a></h3></div>
+    <div><a href="https://one.example.org">one.example.org</a></div></div>
+    <div class="rounded"><div><h3><a href="/vendor/two">Second Travel</a></h3></div>
+    <div><a href="https://two.example.org">two.example.org</a></div></div>
+    </div></main>"""
+    rows = discover_generic(BASE, lambda _: html, 2)
+    assert [row.name for row in rows] == ["First Travel", "Second Travel"]
+
+
+def test_unrelated_single_heading_does_not_replace_domain_label():
+    html = """<main><div><h3><a href="/about">About Travel</a></h3>
+    <a href="https://one.example.org">one.example.org</a></div></main>"""
+    rows = discover_generic(BASE, lambda _: html, 1)
+    assert [row.name for row in rows] == ["one.example.org"]

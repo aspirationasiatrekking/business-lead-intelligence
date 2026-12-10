@@ -154,3 +154,19 @@ def test_listing_discovery_is_guarded():
         pytest.raises(RuntimeError, match="cannot use Serper"),
     ):
         pipeline.extract_directory(SOURCE)
+
+
+def test_listing_warning_survives_contact_enrichment():
+    warning = "Directory pagination stopped: a later page could not be fetched."
+    candidates = [
+        DirectoryCandidate("First", None, SOURCE, emails=("info@example.org",))
+    ]
+    with (
+        patch.object(pipeline, "discover_live_directory") as listing,
+        patch.object(pipeline, "LeadScoringService"),
+    ):
+        listing.return_value = WildApricotPreview(1, 1, candidates, (warning,))
+        result = pipeline.extract_directory(SOURCE, limit=10)
+    assert result.warnings == (warning,)
+    assert result.summary()["warnings"] == [warning]
+    assert len(result.businesses) == 1

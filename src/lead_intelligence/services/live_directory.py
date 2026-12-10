@@ -35,6 +35,7 @@ from src.lead_intelligence.utils.secure_transport import UnsafeDestinationError
 CATO_ENDPOINT = "https://www.cato.travel/Sys/MemberDirectory/LoadMembers"
 CATO_FORM_ID = "4681823"
 REQUEST_SECONDS = 30.0
+GENERIC_REQUEST_SECONDS = 120.0
 MAX_HTML_DECODED_BYTES = 8 * 1024 * 1024
 
 
@@ -42,11 +43,19 @@ class DirectoryResponseError(ValueError):
     """Expected remote directory response rejection with a safe message."""
 
 
+class DirectoryAccessDenied(DirectoryResponseError):
+    """A server explicitly denied or rate-limited access."""
+
+
 def _read_listing(
     response: httpx.Response, deadline: float, *, html: bool = False
 ) -> str:
     """Bound wire bytes and decoded bytes before handing data to the parser."""
     check_download_deadline(deadline)
+    if response.status_code in {401, 403, 407, 429, 451}:
+        raise DirectoryAccessDenied(
+            f"Directory request returned HTTP {response.status_code}"
+        )
     if response.status_code != 200:
         raise DirectoryResponseError(
             f"Directory request returned HTTP {response.status_code}"
@@ -155,7 +164,9 @@ def _discover_request(request: DirectoryRequest, deadline: float) -> WildApricot
 def _discover_html(request: DirectoryRequest, deadline: float) -> WildApricotPreview:
     selector = html_directory_registry().get(request.directory_url)
     if selector is None:
-        return _discover_generic(request, deadline)
+        return _discover_generic(
+            request, deadline + GENERIC_REQUEST_SECONDS - REQUEST_SECONDS
+        )
     with create_secure_client() as client:
         with client.stream(
             "GET",
@@ -188,8 +199,10 @@ def _discover_html(request: DirectoryRequest, deadline: float) -> WildApricotPre
 
 
 def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricotPreview:
+    warnings: list[str] = []
     with create_secure_client() as client:
         last_request = 0.0
+        requests_blocked = False
 
         def fetch(url: str) -> str:
             nonlocal last_request
@@ -209,7 +222,10 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
             ) as response:
                 return _read_listing(response, deadline, html=True)
 
-        def fetch_profile(url: str) -> str | None:
+        def fetch_optional(url: str) -> str | None:
+            nonlocal requests_blocked
+            if requests_blocked:
+                return None
             try:
                 return fetch(url)
             except (
@@ -218,8 +234,20 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
                 UnsafeDestinationError,
                 httpx.RequestError,
             ) as exc:
+                if isinstance(
+                    exc,
+                    (
+                        DirectoryAccessDenied,
+                        DownloadDeadlineExceeded,
+                        UnsafeDestinationError,
+                    ),
+                ):
+                    requests_blocked = True
+                    warnings.append(
+                        "Directory requests stopped after an access or safety limit."
+                    )
                 logging.getLogger(__name__).warning(
-                    "Directory profile enrichment skipped (%s)", type(exc).__name__
+                    "Optional directory request skipped (%s)", type(exc).__name__
                 )
                 return None
 
@@ -227,10 +255,14 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
             request.directory_url,
             fetch,
             request.max_results,
-            fetch_profile=fetch_profile,
+            fetch_profile=fetch_optional,
+            fetch_next=fetch_optional,
+            pagination_warnings=warnings,
         )
     if not candidates:
         raise DirectoryResponseError(
             "No candidate businesses found in supported static HTML"
         )
-    return WildApricotPreview(len(candidates), len(candidates), candidates)
+    return WildApricotPreview(
+        len(candidates), len(candidates), candidates, tuple(warnings)
+    )

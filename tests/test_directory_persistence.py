@@ -143,3 +143,26 @@ def test_directory_with_provider_reservations_rejected():
         with pytest.raises(PersistenceConflictError):
             service.save_directory_result(session, job.id, request, result)
         persistence.assert_not_called()
+
+
+def test_pagination_warning_persists_partial_results():
+    session, request, job, result = setup_job()
+    warning = "Directory pagination stopped: a later page could not be fetched."
+    result.warnings = (warning,)
+    business_id = uuid4()
+    with (
+        patch.object(service, "SearchRepository") as repository,
+        patch.object(service, "PersistentDeduplicationService") as persistence,
+    ):
+        repo = repository.return_value
+        repo.get_job.return_value = job
+        persistence.return_value.persist_many.return_value = [
+            SimpleNamespace(business_id=business_id, ambiguous=False)
+        ]
+        status = service.save_directory_result(session, job.id, request, result)
+        assert status == "partial"
+        assert job.warnings == [warning]
+        repo.add_results.assert_called_once_with(
+            job.id, [(business_id, result.businesses[0])]
+        )
+        repo.finish.assert_called_once_with(job.id, "partial")

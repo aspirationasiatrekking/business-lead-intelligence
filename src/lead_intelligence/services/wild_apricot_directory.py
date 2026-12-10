@@ -32,6 +32,7 @@ class WildApricotPreview:
     total_count: int
     parsed_count: int
     candidates: list[DirectoryCandidate]
+    warnings: tuple[str, ...] = ()
 
 
 def _decode_string(token: str) -> str:

@@ -1,5 +1,6 @@
 """Bounded heuristic discovery of public static business directories."""
 
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -19,9 +20,13 @@ from src.lead_intelligence.services.directory_discovery import (
     _candidate_url,
     _host,
 )
+from src.lead_intelligence.services.directory_pagination import (
+    next_listing_url,
+    pagination_links,
+)
 
-MAX_LISTINGS = 5
-MAX_PROFILES = 20
+MAX_LISTINGS = 20
+MAX_PROFILES = 100
 MAX_ANCHORS = 2000
 MAX_JSONLD_BYTES = 256 * 1024
 MAX_JSONLD_NODES = 1000
@@ -230,8 +235,11 @@ def _page(html: str, *, structured_base: str | None = None):
         raise DirectoryChallengeError(
             "Directory requires browser verification (CAPTCHA)"
         )
-    next_link = soup.select_one('a[rel~="next"], link[rel~="next"]')
-    href = next_link.get("href") if next_link else None
+    controls = pagination_links(soup) if structured_base else []
+    next_url = next_listing_url(structured_base, controls) if structured_base else None
+    for control in controls:
+        if control.parent is not None:
+            control.decompose()
     structured = (
         list(_structured_candidates(soup, structured_base)) if structured_base else []
     )
@@ -245,7 +253,7 @@ def _page(html: str, *, structured_base: str | None = None):
             ["article", "li", "section", "main"]
         ):
             header.decompose()
-    return soup, href if isinstance(href, str) else None, structured
+    return soup, next_url, structured
 
 
 def _context(anchor):
@@ -271,6 +279,54 @@ def _context(anchor):
                     if name:
                         return name
             # Keep looking past nested button wrappers for the member heading.
+    return None
+
+
+def _repeated_card_name(anchor, base: str, website: str) -> str | None:
+    """Recognize unlabelled repeated cards with one linked business heading."""
+    label = anchor.get_text(" ", strip=True)
+    try:
+        visible = label if "://" in label else f"https://{label}"
+        if _host(visible) != _host(website) or any(c.isspace() for c in label):
+            return None
+    except ValueError:
+        return None
+    for depth, parent in enumerate(anchor.parents):
+        if depth >= 6 or parent.name in {
+            "body",
+            "html",
+            "main",
+            "section",
+            "article",
+            "[document]",
+        }:
+            break
+        headings = parent.select("h2,h3,h4,h5", limit=2)
+        if len(headings) > 1:
+            break
+        if len(headings) != 1 or parent.name != "div":
+            continue
+        heading = headings[0]
+        link = heading.select_one("a[href]")
+        name = _name(heading.get_text(" ", strip=True))
+        if not link or not name or not _internal(base, link.get("href")):
+            continue
+        siblings = parent.find_previous_siblings("div", limit=10)
+        siblings += parent.find_next_siblings("div", limit=10)
+        for sibling in siblings:
+            other = sibling.select("h2,h3,h4,h5", limit=2)
+            if len(other) != 1:
+                continue
+            other_link = other[0].select_one("a[href]")
+            if not other_link or not _internal(base, other_link.get("href")):
+                continue
+            if _name(other[0].get_text(" ", strip=True)) == name:
+                continue
+            if any(
+                _external(base, a.get("href"))
+                for a in sibling.select("a[href]", limit=20)
+            ):
+                return name
     return None
 
 
@@ -535,7 +591,11 @@ def _semantic_records(soup, base, source, profile_links=None):
             address = _address_text(cells[addresses[0]].get_text(" ", strip=True))
             if name and address:
                 emails, phones, _, website = _contact_fields(row, base, name)
-                if profile_links is not None and anchor is not None:
+                if (
+                    profile_links is not None
+                    and len(profile_links) < MAX_PROFILES
+                    and anchor is not None
+                ):
                     profile = _profile_link(base, anchor.get("href"), name)
                     if profile:
                         profile_links[(name, address)] = profile
@@ -786,28 +846,34 @@ def discover_generic(
     limit: int,
     *,
     fetch_profile: Callable[[str], str | None] | None = None,
+    fetch_next: Callable[[str], str | None] | None = None,
+    pagination_warnings: list[str] | None = None,
 ):
-    """Fetch at most five listings and twenty same-origin profiles; no guessing URLs."""
+    """Follow bounded same-directory pagination and same-origin profiles."""
     validate_public_directory_url(source)
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Invalid result limit")
     candidates = []
     seen = set()
-    visited = set()
+    seen_addresses = set()
+    listing_visited = set()
+    listing_bodies = set()
+    profile_visited = set()
     profiles = {}
     semantic_profiles = {}
+    profile_fetch = fetch_profile or fetch
+    next_fetch = fetch_next or fetch
 
-    def filters(url):
-        return {
-            key.lower(): value
-            for key, value in parse_qsl(urlsplit(url).query)
-            if key.lower() not in {"page", "p", "pageno", "offset", "start", "limit"}
-        }
+    def warn(message):
+        if pagination_warnings is not None and message not in pagination_warnings:
+            pagination_warnings.append(message)
 
-    def add(name, website, candidate=None):
+    def add(name, website, candidate=None, *, evidence=None):
         if not name or len(candidates) >= limit:
             return
-        candidate = candidate or DirectoryCandidate(name, website, source)
+        candidate = candidate or DirectoryCandidate(
+            name, website, source, evidence_url=evidence
+        )
         if not website and not (
             candidate.emails or candidate.phone_numbers or candidate.address
         ):
@@ -819,87 +885,145 @@ def discover_generic(
             if website
             else (candidate.address, candidate.emails, candidate.phone_numbers),
         )
-        if key not in seen:
-            seen.add(key)
-            candidates.append(candidate)
+        address_key = (
+            (name.casefold(), " ".join(candidate.address.casefold().split()))
+            if candidate.address
+            else None
+        )
+        if key in seen or (address_key is not None and address_key in seen_addresses):
+            return
+        seen.add(key)
+        if address_key is not None:
+            seen_addresses.add(address_key)
+        candidates.append(candidate)
+
+    def read_profile(profile):
+        if (
+            profile in listing_visited
+            or profile in profile_visited
+            or len(profile_visited) >= MAX_PROFILES
+        ):
+            return None
+        profile_visited.add(profile)
+        html = profile_fetch(profile)
+        if html is None:
+            return None
+        detail, _, _ = _page(html)
+        return detail
+
+    def resolve_profiles():
+        # Resolve each page's inferred profiles before advancing: enough valid
+        # results should stop both listing and profile requests immediately.
+        for profile, name in profiles.items():
+            if len(candidates) >= limit or len(profile_visited) >= MAX_PROFILES:
+                break
+            detail = read_profile(profile)
+            if detail is None:
+                continue
+            candidate = _profile_candidate(detail, profile, name, source)
+            if candidate:
+                add(candidate.name, candidate.website, candidate)
 
     url = source
     for _ in range(MAX_LISTINGS):
-        if not url or url in visited or len(candidates) >= limit:
+        if not url or url in listing_visited or len(candidates) >= limit:
             break
-        visited.add(url)
-        soup, next_href, structured = _page(fetch(url), structured_base=url)
+        if url in profile_visited:
+            warn("Directory pagination stopped: listing URL already fetched.")
+            break
+        first = not listing_visited
+        listing_visited.add(url)
+        html = fetch(url) if first else next_fetch(url)
+        if html is None:
+            if first:
+                raise ValueError("Directory listing could not be fetched")
+            warn("Directory pagination stopped: a later page could not be fetched.")
+            return candidates
+        fingerprint = hashlib.sha256(html.encode("utf-8")).digest()
+        if fingerprint in listing_bodies:
+            warn("Directory pagination stopped: repeated listing content.")
+            break
+        listing_bodies.add(fingerprint)
+        try:
+            soup, next_url, structured = _page(html, structured_base=url)
+        except DirectoryChallengeError:
+            if first:
+                raise
+            warn("Directory pagination stopped: browser verification required.")
+            return candidates
         semantic_found = False
         for candidate in _semantic_records(soup, url, source, semantic_profiles):
             semantic_found = True
             add(candidate.name, candidate.website, candidate)
             if len(candidates) >= limit:
                 break
-        if semantic_found:
-            # Strong record evidence takes precedence over unrelated page links.
-            next_url = _internal(url, next_href) if next_href else None
-            url = (
-                next_url if next_url and filters(next_url) == filters(source) else None
-            )
-            continue
-        for candidate in _direct_candidates(soup, url, source):
-            add(candidate.name, candidate.website, candidate)
-            if len(candidates) >= limit:
-                break
-        for profile, name in _profile_groups(soup, url):
-            if len(profiles) >= MAX_PROFILES:
-                break
-            if profile not in visited:
-                profiles.setdefault(profile, name)
-        for anchor in soup.select("a[href]", limit=MAX_ANCHORS):
-            if len(candidates) >= limit:
-                break
-            href = anchor.get("href")
-            if (
-                not isinstance(href, str)
-                or "next" in anchor.get("rel", [])
-                or "prev" in anchor.get("rel", [])
-            ):
-                continue
-            label = anchor.get_text(" ", strip=True)
-            if label.casefold() in {
-                "directions",
-                "get directions",
-                "show phone number",
-            }:
-                continue
-            text = _name(label)
-            website = _external(url, href)
-            if website:
-                name = _context(anchor) or text
-                if not name and label.lower().startswith(
-                    ("https://", "http://", "www.")
-                ):
-                    visible = label if "://" in label else f"https://{label}"
-                    try:
-                        if _host(visible) == _host(website):
-                            name = _host(website)
-                    except ValueError:
-                        pass
-                add(name, website)
-            else:
-                profile = _internal(url, href)
-                if (
-                    profile
-                    and profile not in visited
-                    and _PROFILE.search(urlsplit(profile).path)
-                    and len(profiles) < MAX_PROFILES
-                ):
-                    profiles.setdefault(profile, _context(anchor) or text)
-        for name, website in structured:
-            add(name, website)
-        next_url = _internal(url, next_href) if next_href else None
-        # Never silently drop or change a user's directory filters.
-        url = next_url if next_url and filters(next_url) == filters(source) else None
+        if not semantic_found:
+            for candidate in _direct_candidates(soup, url, source):
+                add(candidate.name, candidate.website, candidate)
+                if len(candidates) >= limit:
+                    break
+            for profile, name in _profile_groups(soup, url):
+                if len(profiles) >= MAX_PROFILES:
+                    break
+                if profile not in listing_visited:
+                    profiles.setdefault(profile, name)
+            for anchor in soup.select("a[href]", limit=MAX_ANCHORS):
+                if len(candidates) >= limit:
+                    break
+                href = anchor.get("href")
+                if not isinstance(href, str):
+                    continue
+                label = anchor.get_text(" ", strip=True)
+                if label.casefold() in {
+                    "directions",
+                    "get directions",
+                    "show phone number",
+                }:
+                    continue
+                text = _name(label)
+                website = _external(url, href)
+                if website:
+                    name = (
+                        _context(anchor)
+                        or _repeated_card_name(anchor, url, website)
+                        or text
+                    )
+                    if not name and label.lower().startswith(
+                        ("https://", "http://", "www.")
+                    ):
+                        visible = label if "://" in label else f"https://{label}"
+                        try:
+                            if _host(visible) == _host(website):
+                                name = _host(website)
+                        except ValueError:
+                            pass
+                    add(name, website, evidence=url)
+                else:
+                    profile = _internal(url, href)
+                    if (
+                        profile
+                        and profile not in listing_visited
+                        and _PROFILE.search(urlsplit(profile).path)
+                        and len(profiles) < MAX_PROFILES
+                    ):
+                        profiles.setdefault(profile, _context(anchor) or text)
+            for name, website in structured:
+                add(name, website, evidence=url)
+            try:
+                resolve_profiles()
+            except DirectoryChallengeError:
+                warn("Profile discovery stopped: browser verification required.")
+                return candidates
+        url = next_url
+    else:
+        if url and len(candidates) < limit:
+            warn("Directory pagination stopped: listing page limit reached.")
 
-    listing_visited = set(visited)
-    # Enrich already discovered address-only rows, including when the result
-    # limit has been reached. Do not replace existing contact provenance.
+    if len(candidates) < limit and len(profile_visited) >= MAX_PROFILES:
+        warn("Directory profile discovery stopped: profile request limit reached.")
+
+    # Enrich already discovered address-only rows even at the requested limit.
+    # Retain listing provenance whenever the profile does not confirm identity.
     if fetch_profile is not None:
         for index, original in enumerate(candidates):
             profile = semantic_profiles.get((original.name, original.address))
@@ -910,16 +1034,13 @@ def discover_generic(
                 or original.phone_numbers
             ):
                 continue
-            if profile in visited or len(visited - listing_visited) >= MAX_PROFILES:
-                continue
-            visited.add(profile)
-            html = fetch_profile(profile)
-            if html is None:
-                continue
             try:
-                detail, _, _ = _page(html)
+                detail = read_profile(profile)
             except DirectoryChallengeError:
+                warn("Profile enrichment stopped: browser verification required.")
                 break
+            if detail is None:
+                continue
             enriched = _profile_candidate(detail, profile, original.name, source)
             if enriched and (
                 enriched.website or enriched.emails or enriched.phone_numbers
@@ -933,14 +1054,4 @@ def discover_generic(
                     enriched.phone_numbers,
                     profile,
                 )
-    for profile, name in profiles.items():
-        if len(candidates) >= limit:
-            break
-        if profile in visited or len(visited - listing_visited) >= MAX_PROFILES:
-            continue
-        visited.add(profile)
-        soup, _, _ = _page(fetch(profile))
-        candidate = _profile_candidate(soup, profile, name, source)
-        if candidate:
-            add(candidate.name, candidate.website, candidate)
     return candidates
