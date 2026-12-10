@@ -53,16 +53,15 @@ export default function DirectoryExtractor({ user }: { user: User }) {
   return <>
     <header className="page-heading"><h1>Website directory extraction</h1><p className="muted">Extract contact information from official member websites. No Serper requests.</p></header>
     <section className="panel feature-form">
-      {capability.isPending && <p role="status">Checking availability…</p>}
+      {capability.isPending && <p role="status">Checking availabilityâ€¦</p>}
       {capability.isError && <p role="alert" className="error">{errorMessage(capability.error)} <button className="secondary" onClick={() => void capability.refetch()}>Retry</button></p>}
       {capability.data && !capability.data.enabled && <p className="notice">Directory extraction is disabled until the administrator enables it.</p>}
       <form className="form-stack" onSubmit={check}>
         <fieldset className="form-stack" disabled={busy || pending !== null || !capability.data?.enabled}>
-          <label>Directory URL<input type="url" placeholder="Enter a public directory URL" list="approved-directories" maxLength={2048} required value={url} onChange={e => setUrl(e.target.value)} /></label>
-          <datalist id="approved-directories">{directories.data?.map(row => <option key={row.directory_url} value={row.directory_url} />)}</datalist>
+          <label>Directory URL<input type="url" placeholder="Enter a public directory URL" autoComplete="off" maxLength={2048} required value={url} onChange={e => setUrl(e.target.value)} /></label>
           <p className="small muted">{capability.data?.generic ? 'Public HTTPS static directories: candidate links are heuristic and require review. Some websites are unsupported.' : 'Only operator-reviewed directories are supported. New websites must be approved before extraction.'}</p>
           <label>Maximum directory results<input type="number" min={1} max={100} required value={limit} onChange={e => setLimit(Number(e.target.value))} /></label>
-          <button className="primary" type="submit">{busy ? 'Checking directory…' : 'Check and queue directory extraction'}</button>
+          <button className="primary" type="submit">{busy ? 'Checking directoryâ€¦' : 'Check and queue directory extraction'}</button>
         </fieldset>
       </form>
       {error && <p role="alert" className="error">{error}</p>}
