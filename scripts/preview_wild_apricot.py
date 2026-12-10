@@ -27,7 +27,10 @@ def main() -> None:
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    print(json.dumps(asdict(result), ensure_ascii=True, indent=2))
+    output = asdict(result)
+    if output["diagnostics"] is None:
+        del output["diagnostics"]
+    print(json.dumps(output, ensure_ascii=True, indent=2))
 
 
 if __name__ == "__main__":

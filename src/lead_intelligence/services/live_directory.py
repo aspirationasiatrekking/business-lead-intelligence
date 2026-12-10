@@ -3,6 +3,8 @@
 import logging
 import time
 import zlib
+from collections import Counter
+from dataclasses import asdict
 
 import httpx
 from bs4 import BeautifulSoup
@@ -23,6 +25,7 @@ from src.lead_intelligence.services.directory_discovery import (
 )
 from src.lead_intelligence.services.generic_directory import (
     DirectoryChallengeError,
+    GenericDiscoveryStats,
     discover_generic,
 )
 from src.lead_intelligence.services.wild_apricot_directory import (
@@ -36,6 +39,8 @@ CATO_ENDPOINT = "https://www.cato.travel/Sys/MemberDirectory/LoadMembers"
 CATO_FORM_ID = "4681823"
 REQUEST_SECONDS = 30.0
 GENERIC_REQUEST_SECONDS = 120.0
+GENERIC_RETRY_LIMIT = 3  # Additional GETs across the entire directory job.
+GENERIC_RETRY_DELAY = 1.0
 MAX_HTML_DECODED_BYTES = 8 * 1024 * 1024
 
 
@@ -44,7 +49,7 @@ class DirectoryResponseError(ValueError):
 
 
 class DirectoryAccessDenied(DirectoryResponseError):
-    """A server explicitly denied or rate-limited access."""
+    """A server denied access or instructed clients to back off."""
 
 
 def _read_listing(
@@ -52,7 +57,11 @@ def _read_listing(
 ) -> str:
     """Bound wire bytes and decoded bytes before handing data to the parser."""
     check_download_deadline(deadline)
-    if response.status_code in {401, 403, 407, 429, 451}:
+    if response.headers.get("cf-mitigated", "").strip().lower() == "challenge":
+        raise DirectoryAccessDenied("Directory requires browser verification (CAPTCHA)")
+    if response.status_code in {401, 403, 407, 429, 451, 503} or (
+        response.status_code >= 500 and "retry-after" in response.headers
+    ):
         raise DirectoryAccessDenied(
             f"Directory request returned HTTP {response.status_code}"
         )
@@ -128,7 +137,9 @@ def discover_live_directory(source_url: str, *, limit: int = 100) -> WildApricot
     except UnsafeDestinationError as exc:
         raise DirectoryResponseError("Unsafe directory destination blocked") from exc
     except httpx.RequestError as exc:
-        raise DirectoryResponseError("Directory network request failed") from exc
+        raise DirectoryResponseError(
+            f"Directory network request failed ({type(exc).__name__})"
+        ) from exc
 
 
 def _discover_request(request: DirectoryRequest, deadline: float) -> WildApricotPreview:
@@ -200,17 +211,39 @@ def _discover_html(request: DirectoryRequest, deadline: float) -> WildApricotPre
 
 def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricotPreview:
     warnings: list[str] = []
+    stats = GenericDiscoveryStats()
+    failures: Counter[str] = Counter()
+    unresolved: Counter[str] = Counter()
+    request_count = 0
+    retries = 0
+    stop_reason = None
     with create_secure_client() as client:
-        last_request = 0.0
-        requests_blocked = False
+        last_request = None
 
-        def fetch(url: str) -> str:
-            nonlocal last_request
-            delay = 0.5 - (time.monotonic() - last_request)
+        def fetch_once(url: str) -> str:
+            nonlocal last_request, request_count
+            delay = (
+                0.5 - (time.monotonic() - last_request)
+                if last_request is not None
+                else 0.0
+            )
             if delay > 0:
+                check_download_deadline(deadline - delay)
                 time.sleep(delay)
             check_download_deadline(deadline)
             last_request = time.monotonic()
+            remaining = deadline - last_request
+            if remaining <= 0:
+                raise DownloadDeadlineExceeded("Directory download deadline exceeded")
+            # HTTPX timeouts bound individual I/O operations, not total wall time.
+            # Keep the original limits and shrink them near the shared deadline.
+            timeout = httpx.Timeout(
+                connect=min(5.0, remaining),
+                read=min(15.0, remaining),
+                write=min(5.0, remaining),
+                pool=min(5.0, remaining),
+            )
+            request_count += 1
             with client.stream(
                 "GET",
                 url,
@@ -219,12 +252,36 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
                     "Accept-Encoding": "gzip, identity",
                 },
                 follow_redirects=False,
+                timeout=timeout,
             ) as response:
                 return _read_listing(response, deadline, html=True)
 
+        def fetch(url: str) -> str:
+            nonlocal retries
+            # One retry for a transient timeout per URL, at most three extra
+            # GETs per job. Never retry an access denial, unsafe DNS, redirect,
+            # malformed body, TLS error or exhausted deadline.
+            try:
+                return fetch_once(url)
+            except (httpx.ConnectTimeout, httpx.ReadTimeout) as exc:
+                failures[type(exc).__name__] += 1
+                if (
+                    retries >= GENERIC_RETRY_LIMIT
+                    or deadline - time.monotonic() <= GENERIC_RETRY_DELAY + 1.0
+                ):
+                    raise
+                time.sleep(GENERIC_RETRY_DELAY)
+                check_download_deadline(deadline)
+                retries += 1
+                try:
+                    return fetch_once(url)
+                except (httpx.ConnectTimeout, httpx.ReadTimeout) as retry_error:
+                    failures[type(retry_error).__name__] += 1
+                    raise
+
         def fetch_optional(url: str) -> str | None:
-            nonlocal requests_blocked
-            if requests_blocked:
+            nonlocal stop_reason
+            if stop_reason is not None:
                 return None
             try:
                 return fetch(url)
@@ -234,6 +291,16 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
                 UnsafeDestinationError,
                 httpx.RequestError,
             ) as exc:
+                # Only internally generated response messages are safe to log.
+                # Do not expose arbitrary exception strings or URL query values.
+                reason = (
+                    str(exc)
+                    if isinstance(exc, DirectoryResponseError)
+                    else type(exc).__name__
+                )
+                if not isinstance(exc, (httpx.ConnectTimeout, httpx.ReadTimeout)):
+                    failures[reason] += 1
+                unresolved[reason] += 1
                 if isinstance(
                     exc,
                     (
@@ -242,12 +309,10 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
                         UnsafeDestinationError,
                     ),
                 ):
-                    requests_blocked = True
-                    warnings.append(
-                        "Directory requests stopped after an access or safety limit."
-                    )
+                    stop_reason = reason
+                    warnings.append(f"Directory requests stopped: {reason}.")
                 logging.getLogger(__name__).warning(
-                    "Optional directory request skipped (%s)", type(exc).__name__
+                    "Optional directory request skipped (%s)", reason
                 )
                 return None
 
@@ -258,11 +323,33 @@ def _discover_generic(request: DirectoryRequest, deadline: float) -> WildApricot
             fetch_profile=fetch_optional,
             fetch_next=fetch_optional,
             pagination_warnings=warnings,
+            requests_stopped=lambda: stop_reason is not None,
+            stats=stats,
         )
+    if unresolved:
+        common = unresolved.most_common(5)
+        details = "; ".join(f"{reason}: {count}" for reason, count in common)
+        other = sum(unresolved.values()) - sum(count for _, count in common)
+        if other:
+            details += f"; other failures: {other}"
+        warnings.append(f"Unresolved directory requests ({details}).")
     if not candidates:
+        if warnings:
+            raise DirectoryResponseError(
+                "No admissible candidate businesses returned. " + " ".join(warnings)
+            )
         raise DirectoryResponseError(
             "No candidate businesses found in supported static HTML"
         )
     return WildApricotPreview(
-        len(candidates), len(candidates), candidates, tuple(warnings)
+        len(candidates),
+        len(candidates),
+        candidates,
+        tuple(warnings),
+        {
+            **asdict(stats),
+            "http_requests_attempted": request_count,
+            "retry_requests": retries,
+            "request_failures": dict(sorted(failures.items())),
+        },
     )

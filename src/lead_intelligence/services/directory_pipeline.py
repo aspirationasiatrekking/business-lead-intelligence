@@ -23,6 +23,7 @@ class DirectoryExtraction:
     businesses: list[Business]
     processing_failures: list[tuple[int, str, str]]
     warnings: tuple[str, ...] = ()
+    diagnostics: dict[str, int | dict[str, int]] | None = None
 
     def summary(self) -> dict:
         return {
@@ -38,6 +39,11 @@ class DirectoryExtraction:
             ),
             "processing_failures": self.processing_failures,
             "warnings": list(self.warnings),
+            **(
+                {"directory_diagnostics": self.diagnostics}
+                if self.diagnostics is not None
+                else {}
+            ),
         }
 
 
@@ -190,4 +196,5 @@ def extract_directory(
         [business for business, _ in results],
         [failure for _, failures in results for failure in failures],
         listing.warnings,
+        listing.diagnostics,
     )

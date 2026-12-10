@@ -149,6 +149,7 @@ def test_pagination_warning_persists_partial_results():
     session, request, job, result = setup_job()
     warning = "Directory pagination stopped: a later page could not be fetched."
     result.warnings = (warning,)
+    result.diagnostics = {"profiles_attempted": 3, "profiles_unavailable": 2}
     business_id = uuid4()
     with (
         patch.object(service, "SearchRepository") as repository,
@@ -162,6 +163,7 @@ def test_pagination_warning_persists_partial_results():
         status = service.save_directory_result(session, job.id, request, result)
         assert status == "partial"
         assert job.warnings == [warning]
+        assert job.search_metrics["directory_diagnostics"] == result.diagnostics
         repo.add_results.assert_called_once_with(
             job.id, [(business_id, result.businesses[0])]
         )

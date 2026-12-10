@@ -165,8 +165,12 @@ def test_listing_warning_survives_contact_enrichment():
         patch.object(pipeline, "discover_live_directory") as listing,
         patch.object(pipeline, "LeadScoringService"),
     ):
-        listing.return_value = WildApricotPreview(1, 1, candidates, (warning,))
+        listing.return_value = WildApricotPreview(
+            1, 1, candidates, (warning,), {"profiles_attempted": 3}
+        )
         result = pipeline.extract_directory(SOURCE, limit=10)
     assert result.warnings == (warning,)
     assert result.summary()["warnings"] == [warning]
+    assert result.diagnostics == {"profiles_attempted": 3}
+    assert result.summary()["directory_diagnostics"] == result.diagnostics
     assert len(result.businesses) == 1
