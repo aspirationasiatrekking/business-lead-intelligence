@@ -1,0 +1,17 @@
+.directory-export-picker { display: grid; gap: .8rem; min-width: 0; }
+.directory-export-list { display: grid; gap: .45rem; }
+.directory-export-list legend { margin-bottom: .45rem; font-weight: 650; }
+.directory-export-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .7rem; align-items: center; border: 1px solid #dfe6ec; border-radius: 8px; padding: .75rem; cursor: pointer; }
+.directory-export-row:hover { background: #f4f8f9; }
+.directory-export-row.directory-export-selected { border-color: #126b6b; background: #eef7f7; }
+.directory-export-row input { width: auto; margin: 0; accent-color: #126b6b; }
+.directory-export-description { display: grid; gap: .15rem; min-width: 0; overflow-wrap: anywhere; }
+.directory-export-description .small { font-weight: 400; }
+.directory-export-count { text-align: right; font-variant-numeric: tabular-nums; }
+.directory-export-count .small { display: block; font-weight: 400; color: #526478; }
+.directory-export-picker .notice button { justify-self: start; }
+@media (max-width: 480px) {
+  .directory-export-row { grid-template-columns: auto minmax(0, 1fr); }
+  .directory-export-count { grid-column: 2; text-align: left; }
+  .directory-export-count .small { display: inline; }
+}

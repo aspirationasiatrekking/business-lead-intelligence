@@ -28,6 +28,8 @@ def main() -> None:
             parser.error(str(exc))
         parser.error(f"Directory discovery failed ({type(exc).__name__})")
     output = asdict(result)
+    if output["diagnostics"] is None:
+        del output["diagnostics"]
     output["candidate_count"] = len(result.candidates)
     print(json.dumps(output, ensure_ascii=True, indent=2))
 

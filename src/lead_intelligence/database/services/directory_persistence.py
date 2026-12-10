@@ -98,6 +98,11 @@ def save_directory_result(
         "ambiguous_matches": ambiguous,
         "extraction_counts": result.summary()["extraction_counts"],
     }
+    if result.diagnostics is not None:
+        job.search_metrics = {
+            **job.search_metrics,
+            "directory_diagnostics": result.diagnostics,
+        }
     if result.warnings:
         job.warnings = [*(job.warnings or []), *result.warnings]
     if ambiguous:
