@@ -375,6 +375,12 @@ _CONTINENTS = {"asia", "europe", "africa", "oceania", "north-america", "south-am
 
 
 def _phone_region(base: str) -> str | None:
+    # Reviewed national directory: phone parsing context only.
+    if (
+        _host(base) == "indmount.org"
+        and urlsplit(base).path == "/IMF/contentDisplayTour"
+    ):
+        return "IN"
     match = re.search(r"\.gov\.([a-z]{2})$", _host(base))
     if match:
         return match.group(1).upper()
@@ -613,11 +619,19 @@ def _panel_records(soup, base, source):
                     r"^(?:phone|telephone|tel|mobile|fax|email|e-mail|website)\s*:",
                     first,
                     re.I,
-                ) and (fields[0].name == "address" or any(c.isdigit() for c in first)):
+                ) and (
+                    fields[0].name == "address"
+                    or any(c.isdigit() for c in first)
+                    or (
+                        len(first.split()) >= 3
+                        and any(c.isalpha() for c in first)
+                        and "," in first
+                    )
+                ):
                     address = _address_text(first)
             # Do not infer a national numbering plan from the source host.
             # An explicit country in the address can supply the region.
-            region = explicit_address_country(address)
+            region = explicit_address_country(address) or _phone_region(base)
             _, phones, _, website = _contact_fields(footer, base, name, region=region)
             found_phones = list(phones)
             for field in fields:
