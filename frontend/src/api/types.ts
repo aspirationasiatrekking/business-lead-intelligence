@@ -25,6 +25,27 @@ export type Job = {
   unknown_credit_responses: number | null
   result_count: number
   failure_count: number
+  directory_diagnostics?: {
+    failure_code?: string | null
+    failure_message?: string | null
+    total_discovered?: number | null
+    total_processed?: number | null
+    businesses_with_email?: number | null
+    businesses_with_phone?: number | null
+    businesses_with_website?: number | null
+    businesses_with_address?: number | null
+    incomplete_contacts?: number | null
+    no_contacts?: number | null
+    no_website?: number | null
+    ambiguous_matches?: number | null
+    warning_count?: number | null
+    listing_pages_fetched?: number | null
+    profiles_attempted?: number | null
+    profiles_unmatched?: number | null
+    profiles_unavailable?: number | null
+    profiles_not_attempted?: number | null
+    retry_requests?: number | null
+  } | null
   progress?: {
     stage: 'searching' | 'processing' | 'saving'
     processed: number

@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from time import sleep
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -23,6 +24,7 @@ from src.lead_intelligence.database.services.directory_persistence import (
     save_directory_result,
 )
 from src.lead_intelligence.database.services.job_runner import DatabaseJobRunner
+from src.lead_intelligence.models.directory_diagnostics import directory_failure_code
 from src.lead_intelligence.models.directory_request import DirectoryRequest
 from src.lead_intelligence.models.search_request import SearchRequest
 from src.lead_intelligence.search.request_guard import guard_serper_requests
@@ -132,11 +134,20 @@ class WorkerJobRunner(DatabaseJobRunner):
     def run(self, job_id: UUID) -> str:
         request = self._claim(job_id)
         if isinstance(request, DirectoryRequest):
+            host = urlsplit(request.directory_url).hostname
+            print(f"Directory job {job_id}: source_host={host}", flush=True)
             try:
                 return self._run_directory(job_id, request)
             except DirectoryResponseError as exc:
-                self._fail(job_id, "directory")
-                print(f"Directory response rejected: {exc}", flush=True)
+                code = directory_failure_code(str(exc))
+                if code is None:
+                    self._fail(job_id, "directory")
+                else:
+                    self._fail(job_id, "directory", directory_code=code)
+                print(
+                    f"Directory job {job_id}: rejected ({code or 'unclassified'})",
+                    flush=True,
+                )
                 return "failed"
             except Exception:
                 self._fail(job_id, "directory")

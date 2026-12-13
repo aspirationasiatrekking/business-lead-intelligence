@@ -54,6 +54,11 @@ input { width: 100%; border: 1px solid #aebdc9; padding: .7rem .8rem; border-rad
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: .85rem; }
 th, td { padding: .8rem .6rem; border-bottom: 1px solid #e7edf1; overflow-wrap: anywhere; }
 th { color: #526478; font-size: .75rem; text-transform: uppercase; }
+.job-history-table { min-width: 760px; }
+.job-history-table th { white-space: nowrap; }
+.job-history-table th:first-child, .job-history-table td:first-child { width: 42%; }
+.job-history-table td:not(:first-child) { overflow-wrap: normal; }
+.job-history-table .status { white-space: nowrap; }
 .status { display: inline-block; border-radius: 5px; padding: .2rem .5rem; font-weight: 650; text-transform: capitalize; background: #edf1f5; }
 .status-completed { color: #17603b; background: #e2f4e8; }
 .status-running { color: #1e5092; background: #e4efff; }

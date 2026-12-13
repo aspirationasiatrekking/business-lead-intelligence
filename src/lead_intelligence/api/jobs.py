@@ -35,6 +35,9 @@ from src.lead_intelligence.database.repositories.search import (
     SearchRepository,
     signature_conditions,
 )
+from src.lead_intelligence.models.directory_diagnostics import (
+    public_directory_diagnostics,
+)
 from src.lead_intelligence.models.directory_request import generic_directory_enabled
 
 router = APIRouter(
@@ -103,6 +106,11 @@ def job_response(
         result_count=result_count,
         failure_count=failure_count,
         progress=progress,
+        directory_diagnostics=(
+            public_directory_diagnostics(job.search_metrics, job.warnings, job.status)
+            if query.discovery_type == "website_directory"
+            else None
+        ),
     )
 
 
