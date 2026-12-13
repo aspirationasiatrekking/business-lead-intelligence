@@ -14,6 +14,7 @@ from src.lead_intelligence.database.services.persistent_deduplication import (
     PersistentDeduplicationService,
 )
 from src.lead_intelligence.database.services.sql_profile import profile_sql
+from src.lead_intelligence.models.directory_diagnostics import FAILURE_MESSAGES
 from src.lead_intelligence.models.pipeline_result import PipelineResult
 from src.lead_intelligence.models.processing_result import ProcessingFailure
 from src.lead_intelligence.models.search_request import SearchRequest
@@ -131,7 +132,9 @@ class DatabaseJobRunner:
             repo.finish(job_id, status)
             return status
 
-    def _fail(self, job_id: UUID, stage: str) -> None:
+    def _fail(
+        self, job_id: UUID, stage: str, *, directory_code: str | None = None
+    ) -> None:
         with self.session_factory.begin() as session:
             repo = SearchRepository(session)
             job = repo.get_job(job_id, lock=True)
@@ -145,6 +148,11 @@ class DatabaseJobRunner:
                     if stage == "directory"
                     else ["Provider credit accounting may be incomplete."]
                 )
+                if stage == "directory" and directory_code in FAILURE_MESSAGES:
+                    job.search_metrics = {
+                        **(job.search_metrics or {}),
+                        "directory_failure_code": directory_code,
+                    }
                 session.flush()
                 repo.finish(job_id, "failed")
 

@@ -275,6 +275,10 @@ def _page(html: str, *, structured_base: str | None = None, keep_profile_schema=
             continue
         if node.parent is not None:
             node.decompose()
+    # Some themes use ordinary sections/divs rather than semantic footers.
+    for footer in soup.select('#footer, [role="contentinfo"], .footer-copyright'):
+        if footer.parent is not None:
+            footer.decompose()
     for header in soup.find_all("header"):
         if header.parent is not None and not header.find_parent(
             ["article", "li", "section", "main"]
@@ -652,9 +656,138 @@ def _panel_records(soup, base, source):
             )
 
 
+def _named_div_records(soup, base, source, profile_links):
+    """Admit repeated, explicitly labelled business cards without external links."""
+    record_classes = {
+        "agency-card",
+        "business-card",
+        "business-listing",
+        "company-card",
+        "directory-item",
+        "listing-card",
+        "listing-item",
+        "member-card",
+        "member-item",
+        "operator-card",
+        "travel-agent-card",
+    }
+    identity_classes = {
+        "agency-name",
+        "business-name",
+        "card-title",
+        "company-name",
+        "listing-name",
+        "member-name",
+        "operator-name",
+        "name",
+    }
+    address_classes = {
+        "address",
+        "agency-address",
+        "business-address",
+        "company-address",
+        "listing-address",
+        "member-address",
+        "operator-address",
+    }
+
+    def record_token(node):
+        return next(
+            (c for c in node.get("class", []) if c.casefold() in record_classes),
+            None,
+        )
+
+    groups = defaultdict(list)
+    for card in soup.select("div[class]", limit=MAX_ANCHORS):
+        token = record_token(card)
+        if not token or card.find_parent(["article", "table"]):
+            continue
+        if any(record_token(parent) for parent in card.parents if parent.name == "div"):
+            continue
+        if card.find(lambda node: node.name == "div" and record_token(node)):
+            continue
+        fields = card.find_all(
+            ["span", "div", "p", "a", "h2", "h3", "h4", "h5", "address"],
+            limit=100,
+        )
+        identities = [
+            field
+            for field in fields
+            if {c.casefold() for c in field.get("class", [])} & identity_classes
+        ]
+        if not identities:
+            identities = [
+                field for field in fields if field.name in {"h2", "h3", "h4", "h5"}
+            ]
+        addresses = [
+            field
+            for field in fields
+            if field.name == "address"
+            or {c.casefold() for c in field.get("class", [])} & address_classes
+            or field.get("itemprop") == "address"
+        ]
+        if len(identities) != 1 or len(addresses) != 1:
+            continue
+        identity, address_field = identities[0], addresses[0]
+        if (
+            identity is address_field
+            or any(parent is address_field for parent in identity.parents)
+            or any(parent is identity for parent in address_field.parents)
+        ):
+            continue
+        name = _name(identity.get_text(" ", strip=True))
+        address = _address_text(
+            re.sub(
+                r"^address\s*:\s*",
+                "",
+                address_field.get_text(" ", strip=True),
+                flags=re.I,
+            )
+        )
+        if (
+            not name
+            or not address
+            or name.casefold() == address.casefold()
+            or not any(c.isalpha() for c in address)
+            or address.lower().startswith(("http://", "https://", "www."))
+        ):
+            continue
+        if len(card.get_text(" ", strip=True)) > 2500:
+            continue
+        # A distinct, labelled address is enough for a listing-only lead, but
+        # never use a contact person's name or a logo as business identity.
+        if re.match(r"^(?:contact name|contact person|email|phone)\s*:", name, re.I):
+            continue
+        groups[(id(card.parent), token.casefold())].append(
+            (card, identities[0], name, address)
+        )
+    for records in groups.values():
+        if len({name.casefold() for _, _, name, _ in records}) < 3:
+            continue
+        if len({address.casefold() for _, _, _, address in records}) < 2:
+            continue
+        for card, field, name, address in records:
+            emails, phones, _, website = _contact_fields(
+                card, base, name, region=explicit_address_country(address)
+            )
+            anchor = field if field.name == "a" else field.find("a")
+            if (
+                profile_links is not None
+                and len(profile_links) < MAX_PROFILES
+                and anchor is not None
+            ):
+                profile = _profile_link(base, anchor.get("href"), name)
+                if profile:
+                    profile_links[(name, address)] = profile
+            yield DirectoryCandidate(
+                name, website, source, address, emails, phones, base
+            )
+
+
 def _semantic_records(soup, base, source, profile_links=None):
-    """Recognize header-labelled tables and repeated named article records."""
+    """Recognize header-labelled tables and repeated named records."""
     yield from _panel_records(soup, base, source)
+    yield from _named_div_records(soup, base, source, profile_links)
     name_headers = {
         "agency",
         "agency name",
@@ -1024,8 +1157,80 @@ def _structured_profile(soup, profile, expected, source):
     )
 
 
+def _tec_listing_url(url):
+    return _host(url) == "tourismexportcouncil.org.nz" and bool(
+        re.fullmatch(
+            r"/member-type/inbound-member(?:/page/[0-9]{1,6})?/?",
+            urlsplit(url).path,
+        )
+    )
+
+
+def _tec_profile(soup, profile, expected, source):
+    """Read only the named member's explicit business fields."""
+    if not expected or not re.fullmatch(
+        r"/member_listing/[^/]+/?", urlsplit(profile).path
+    ):
+        return None
+    headings = soup.select("#content .post h1.listing-heading", limit=2)
+    if len(headings) != 1:
+        return None
+    heading = headings[0]
+    name = _name(heading.get_text(" ", strip=True))
+    if not name or name.casefold() != expected.casefold():
+        return None
+    card = heading.find_parent("div", class_="post")
+    if card is None or len(card.select("h1", limit=2)) != 1:
+        return None
+    fields = defaultdict(list)
+    for row in card.select(".listing, .listing-top", limit=100):
+        label = row.find("label", recursive=False)
+        detail = row.find("div", class_="listing-detail", recursive=False)
+        if label is not None and detail is not None:
+            key = label.get_text(" ", strip=True).rstrip(":").casefold()
+            fields[key].append(detail)
+    region = None
+    if len(fields["country"]) == 1:
+        if fields["country"][0].get_text(" ", strip=True).casefold() == "new zealand":
+            region = "NZ"
+    address = None
+    if len(fields["physical address"]) == 1:
+        address = _address_text(fields["physical address"][0].get_text(" ", strip=True))
+    phones = []
+    for key in ("phone", "telephone", "mobile", "nz freephone"):
+        for field in fields[key]:
+            phones.extend(
+                extract_phone_numbers(field.get_text(" ", strip=True), region=region)
+            )
+    emails = []
+    for link in card.select('.listing-contact-link a[href^="mailto:"]', limit=10):
+        emails.extend(extract_emails(unquote(link["href"][7:].split("?", 1)[0])))
+    websites = set()
+    links = list(card.select(".listing-website-link a[href]", limit=10))
+    for field in fields["website"]:
+        links.extend(field.select("a[href]", limit=10))
+    for link in links:
+        website = _external(profile, link["href"])
+        if website:
+            websites.add(website)
+    website = next(iter(websites)) if len(websites) == 1 else None
+    if not (website or address or emails or phones):
+        return None
+    return DirectoryCandidate(
+        name,
+        website,
+        source,
+        address,
+        tuple(dict.fromkeys(emails))[:10],
+        tuple(dict.fromkeys(phones))[:10],
+        profile,
+    )
+
+
 def _profile_candidate(soup, profile: str, expected: str | None, source: str):
     """Require identity agreement and business evidence in a bounded scope."""
+    if _tec_listing_url(source):
+        return _tec_profile(soup, profile, expected, source)
     labelled = _labelled_profile(soup, profile, expected, source)
     if labelled:
         return labelled
@@ -1077,6 +1282,91 @@ def _profile_candidate(soup, profile: str, expected: str | None, source: str):
                 name, website, source, address, emails, phones, profile
             )
     return _structured_profile(soup, profile, expected, source)
+
+
+def _reviewed_listing(soup, base, source):
+    """Restrict observed directory layouts to their own member records.
+
+    A recognized but empty layout must not fall back to promotional links.
+    Profile links are observed, not generated, and remain subject to the
+    existing same-origin URL checks and identity verification.
+    """
+    key = (_host(base), urlsplit(base).path.rstrip("/"))
+    if _tec_listing_url(base):
+        profiles = {}
+        for card in soup.select("#content .post.listing-archive", limit=MAX_ANCHORS):
+            links = card.select("h3 > a[href]", limit=2)
+            if len(links) != 1:
+                continue
+            link = links[0]
+            name = _name(link.get_text(" ", strip=True))
+            profile = _internal(base, link["href"])
+            if (
+                name
+                and profile
+                and re.fullmatch(r"/member_listing/[^/]+/?", urlsplit(profile).path)
+                and not urlsplit(profile).query
+            ):
+                profiles.setdefault(profile, name)
+            if len(profiles) >= MAX_PROFILES:
+                break
+        return [], profiles
+    if key == ("taasl.lk", "/members-directory"):
+        rows = []
+        for row in soup.select(
+            "#tam-results .tam-wrapper > .tam-row", limit=MAX_ANCHORS
+        ):
+            fields = row.select(".tam-name", limit=2)
+            if len(fields) != 1:
+                continue
+            field = fields[0]
+            name = _name(field.get_text(" ", strip=True))
+            sibling = field.find_next_sibling()
+            address = (
+                _address_text(sibling.get_text(" ", strip=True))
+                if sibling is not None and sibling.name == "div"
+                else None
+            )
+            if name and address and any(c.isalpha() for c in address):
+                rows.append(
+                    DirectoryCandidate(name, None, source, address, evidence_url=base)
+                )
+        return rows, {}
+    if key == ("satsa.co.za", "/membership-directory/corporate"):
+        profiles = {}
+        for card in soup.select(".membership-listing-content", limit=MAX_ANCHORS):
+            links = card.select(".membership-listing-title h2 a[href]", limit=2)
+            if len(links) != 1:
+                continue
+            link = links[0]
+            name = _name(link.get_text(" ", strip=True))
+            href = link.get("href", "")
+            if (
+                not name
+                or not isinstance(href, str)
+                or not re.fullmatch(
+                    r"/membership-directory/corporate/[0-9]{1,12}#page-member-ajax",
+                    href,
+                )
+            ):
+                continue
+            profile = _internal(base, href.split("#", 1)[0])
+            if profile:
+                profiles.setdefault(profile, name)
+            if len(profiles) >= MAX_PROFILES:
+                break
+        return [], profiles
+    if key in {
+        ("kcta.co.ke", "/tour-operators"),
+        ("atta.or.th", "/members-directory"),
+        ("atta.or.th", "/member-directory-2"),
+        ("tourismexportcouncil.org.nz", "/members/inbound-members"),
+    }:
+        # Reviewed captures contain no member rows. Do not promote navigation,
+        # sponsors or association links. Permit structured records if the page
+        # subsequently changes to a recognized layout.
+        return list(_semantic_records(soup, base, source)), {}
+    return None
 
 
 def discover_generic(
@@ -1219,6 +1509,25 @@ def discover_generic(
             warn("Directory pagination stopped: browser verification required.")
             stopped = True
             break
+        reviewed = _reviewed_listing(soup, url, source)
+        if reviewed is not None:
+            rows, reviewed_profiles = reviewed
+            for candidate in rows:
+                add(candidate.name, candidate.website, candidate)
+                if len(candidates) >= limit:
+                    break
+            for profile, name in reviewed_profiles.items():
+                if len(profiles) >= MAX_PROFILES:
+                    break
+                profiles.setdefault(profile, name)
+            try:
+                resolve_profiles()
+            except DirectoryChallengeError:
+                warn("Profile discovery stopped: browser verification required.")
+                stopped = True
+                break
+            url = next_url
+            continue
         semantic_found = False
         for candidate in _semantic_records(soup, url, source, semantic_profiles):
             semantic_found = True
@@ -1240,6 +1549,10 @@ def discover_generic(
                     break
                 href = anchor.get("href")
                 if not isinstance(href, str):
+                    continue
+                if "sponsored" in {
+                    str(value).casefold() for value in anchor.get("rel", [])
+                }:
                     continue
                 label = anchor.get_text(" ", strip=True)
                 if label.casefold() in {

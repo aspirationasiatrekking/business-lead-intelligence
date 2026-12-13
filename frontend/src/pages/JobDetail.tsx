@@ -20,6 +20,7 @@ export default function JobDetail({ user }: { user: User }) {
   if (job.isError) return <section className="panel"><p role="alert" className="error">{errorMessage(job.error)}</p><button className="secondary" onClick={() => void job.refetch()}>Retry</button><Link to="/jobs" className="text-link">Back to jobs</Link></section>
   const data = job.data
   const progress = data.status === 'running' ? data.progress : null
+  const diagnostics = data.discovery_type === 'website_directory' ? data.directory_diagnostics : null
   const seconds = data.duration_seconds ?? (running && data.started_at ? Math.max(0, (now - Date.parse(data.started_at)) / 1000) : null)
   const duration = seconds === null ? '—' : `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`
   return <>
@@ -28,8 +29,32 @@ export default function JobDetail({ user }: { user: User }) {
       {data.status === 'queued' && <p className="notice" role="status">Waiting for the background worker. You can leave this page.</p>}
       {data.status === 'running' && <p className="notice" role="status">Discovery and contact extraction are in progress. Results are recorded when the job finishes.</p>}
       {data.status === 'partial' && <p className="notice">{data.result_count >= data.max_results ? 'Requested number of businesses saved. Some contact extraction or processing issues remain.' : 'Some results were saved, but extraction did not finish fully.'}</p>}
-      {data.status === 'failed' && <p role="alert" className="error">The job failed. Review the job with your administrator before re-fetching.</p>}
+      {data.status === 'failed' && <p role="alert" className="error">{diagnostics?.failure_message ?? 'The job failed. Review the job with your administrator before re-fetching.'}</p>}
       {data.status === 'cancelled' && <p className="muted">This job was cancelled.</p>}
+      {diagnostics && ['completed', 'partial'].includes(data.status) && <section className="notice" aria-label="Directory diagnostics">
+        <strong>Directory extraction summary</strong>
+        <p>Saved {data.result_count} of up to {data.max_results} requested businesses. The requested limit is a maximum, not the directory's total membership.</p>
+        <dl className="detail-list">
+          {diagnostics.total_discovered != null && <><dt>Discovered candidates</dt><dd>{diagnostics.total_discovered}</dd></>}
+          {diagnostics.total_processed != null && <><dt>Processed candidates</dt><dd>{diagnostics.total_processed}</dd></>}
+          {diagnostics.businesses_with_email != null && <><dt>Processed with email</dt><dd>{diagnostics.businesses_with_email}</dd></>}
+          {diagnostics.businesses_with_phone != null && <><dt>Processed with phone</dt><dd>{diagnostics.businesses_with_phone}</dd></>}
+          {diagnostics.businesses_with_website != null && <><dt>Processed with website</dt><dd>{diagnostics.businesses_with_website}</dd></>}
+          {diagnostics.businesses_with_address != null && <><dt>Processed with address</dt><dd>{diagnostics.businesses_with_address}</dd></>}
+          {diagnostics.incomplete_contacts != null && <><dt>Incomplete contact extraction</dt><dd>{diagnostics.incomplete_contacts}</dd></>}
+          {diagnostics.no_contacts != null && <><dt>No contacts found</dt><dd>{diagnostics.no_contacts}</dd></>}
+          {diagnostics.no_website != null && <><dt>No eligible website</dt><dd>{diagnostics.no_website}</dd></>}
+          {diagnostics.warning_count != null && <><dt>Directory warnings</dt><dd>{diagnostics.warning_count}</dd></>}
+          {diagnostics.ambiguous_matches != null && <><dt>Ambiguous identities</dt><dd>{diagnostics.ambiguous_matches}</dd></>}
+          {diagnostics.listing_pages_fetched != null && <><dt>Listing pages fetched</dt><dd>{diagnostics.listing_pages_fetched}</dd></>}
+          {diagnostics.profiles_attempted != null && <><dt>Profiles attempted</dt><dd>{diagnostics.profiles_attempted}</dd></>}
+          {diagnostics.profiles_unmatched != null && <><dt>Profiles lacking identity evidence</dt><dd>{diagnostics.profiles_unmatched}</dd></>}
+          {diagnostics.profiles_unavailable != null && <><dt>Unavailable profiles</dt><dd>{diagnostics.profiles_unavailable}</dd></>}
+          {diagnostics.profiles_not_attempted != null && <><dt>Profiles not attempted</dt><dd>{diagnostics.profiles_not_attempted}</dd></>}
+          {diagnostics.retry_requests != null && <><dt>Directory retries</dt><dd>{diagnostics.retry_requests}</dd></>}
+        </dl>
+        {data.status === 'partial' && <p>Saved leads remain exportable. Review their contact details before use.</p>}
+      </section>}
       {progress && <section aria-label="Live extraction progress" className="notice">
         <strong>{progress.stage === 'searching' ? 'Discovering businesses' : progress.stage === 'saving' ? 'Saving results' : 'Extracting contacts'}</strong>
         {progress.stage === 'saving' && <p>Contact processing is complete. Results are being saved in one transaction.</p>}

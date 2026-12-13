@@ -66,6 +66,28 @@ class JobProgress(BaseModel):
     updated_at: datetime
 
 
+class DirectoryJobDiagnostics(BaseModel):
+    failure_code: str | None = None
+    failure_message: str | None = None
+    total_discovered: int | None = None
+    total_processed: int | None = None
+    businesses_with_email: int | None = None
+    businesses_with_phone: int | None = None
+    businesses_with_website: int | None = None
+    businesses_with_address: int | None = None
+    incomplete_contacts: int | None = None
+    no_contacts: int | None = None
+    no_website: int | None = None
+    ambiguous_matches: int | None = None
+    warning_count: int | None = None
+    listing_pages_fetched: int | None = None
+    profiles_attempted: int | None = None
+    profiles_unmatched: int | None = None
+    profiles_unavailable: int | None = None
+    profiles_not_attempted: int | None = None
+    retry_requests: int | None = None
+
+
 class JobResponse(BaseModel):
     id: UUID
     query_id: UUID
@@ -85,6 +107,7 @@ class JobResponse(BaseModel):
     result_count: int
     failure_count: int
     progress: JobProgress | None = None
+    directory_diagnostics: DirectoryJobDiagnostics | None = None
 
 
 class SearchCheckResponse(BaseModel):

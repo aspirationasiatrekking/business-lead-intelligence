@@ -97,6 +97,10 @@ def save_directory_result(
         "unique_persisted": len(seen),
         "ambiguous_matches": ambiguous,
         "extraction_counts": result.summary()["extraction_counts"],
+        "businesses_with_email": sum(bool(b.emails) for b in businesses),
+        "businesses_with_phone": sum(bool(b.phone_numbers) for b in businesses),
+        "businesses_with_website": sum(bool(b.website) for b in businesses),
+        "businesses_with_address": sum(bool(b.address) for b in businesses),
     }
     if result.diagnostics is not None:
         job.search_metrics = {
