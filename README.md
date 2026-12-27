@@ -30,6 +30,10 @@ A Python-based business lead intelligence platform designed to discover business
 - Lead scoring and quality classification.
 - Excel export using OpenPyXL.
 - CSV export using Python's built-in CSV module.
+- Combined-filter Export All.
+- Authenticated email campaign drafts with bounded CSV/XLSX imports,
+  plain-text personalization previews, reusable templates, and workspace-wide
+  suppressions. Outbound email sending is disabled.
 - Automated tests using pytest.
 - Code quality checks using Ruff.
 
@@ -44,9 +48,9 @@ A Python-based business lead intelligence platform designed to discover business
 | BeautifulSoup | HTML parsing |
 | Phonenumbers | Phone validation and normalization |
 | OpenPyXL | Excel export |
-| FastAPI | Planned API backend |
-| PostgreSQL | Planned database |
-| React + TypeScript | Planned frontend |
+| FastAPI | API backend |
+| PostgreSQL + SQLAlchemy + Alembic | Persistence and migrations |
+| React + TypeScript | Frontend |
 | Pytest | Automated testing |
 | Ruff | Linting and formatting |
 
@@ -159,7 +163,12 @@ python -m ruff format --check .
 
 ## Project Status
 
-The current implementation is a locally verified, reusable Python discovery core. Final checkpoint CI is pending; it is not a production application.
+The repository includes a React application, authenticated FastAPI API,
+PostgreSQL persistence, Alembic migrations, a discovery worker, database-backed
+exports, shared lead groups, and draft-only email campaign preparation. The
+current uncommitted feature changes remain subject to final CI and migration
+review; they have not been deployed. Outbound email is disabled. Production
+readiness is not established.
 
 Local verification on 26 November 2026 (Python 3.13.17, Windows):
 
@@ -169,19 +178,20 @@ Local verification on 26 November 2026 (Python 3.13.17, Windows):
 - Gitleaks: 38 commits / approximately 706,801 bytes of history and 14,197 bytes of staged changes scanned; no leaks, both exit codes 0. .env ignored, untracked and absent from available history.
 - Latest acquisition changes: 11 staged files, 337 insertions, 2 deletions, based on 7bc9e25. Final commit and remote CI not yet verified.
 
+The current checkout contains additional uncommitted export and draft-only
+campaign changes. Current verification and database migration status are
+recorded in [Project Status](docs/PROJECT_STATUS.md); no campaign migration
+has been applied and outbound email is disabled.
+
 Known limitations and next steps: see [Project Status](docs/PROJECT_STATUS.md) and [Backend Audit](docs/BACKEND_AUDIT.md).
 
-The following capabilities are planned:
+Remaining platform work includes:
 
-- Database persistence using PostgreSQL.
-- Country and city-based business organization.
-- Search history and search result reuse.
-- FastAPI backend.
-- User authentication and role management.
-- Background search processing.
-- React frontend.
-- Multi-user company access.
-- Production deployment and security hardening.
+- Production security and privacy review.
+- Data retention and deletion procedures.
+- Operational logging, monitoring, and recovery verification.
+- Production deployment validation and stakeholder acceptance.
+- Any outbound email delivery, which requires separate approval and design.
 
 ## Security
 

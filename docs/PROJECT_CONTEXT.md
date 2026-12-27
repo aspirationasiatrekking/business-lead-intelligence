@@ -149,7 +149,11 @@ The platform is intended for legitimate business research.
 
 The initial product does not include:
 
-- Automated unsolicited email campaigns
+- Automated outbound email sending or unsolicited email campaigns. The repository
+  now supports user-owned campaign drafts, bounded CSV/XLSX recipient imports,
+  plain-text personalization previews, and a workspace-wide suppression list;
+  delivery remains hard-disabled pending separate legal, privacy, sender, and
+  provider approval.
 - Automated social media messaging
 - Personal profile scraping
 - Collection of unnecessary sensitive personal information
@@ -179,17 +183,18 @@ architectural review.
 - Ruff
 - Git
 - GitHub Actions
+- FastAPI backend
+- PostgreSQL with SQLAlchemy and Alembic
+- Background discovery worker
+- React + TypeScript frontend
+- Cookie-based authentication and role management
 
 ### Planned
 
-- FastAPI backend
-- PostgreSQL (planned; schema and access strategy pending)
-- Database migrations
-- Background job processing
-- React frontend
-- Authentication and authorization
 - Containerized deployment
 - Production monitoring
+- Production readiness, privacy review, retention and recovery controls
+- Any outbound email delivery (disabled pending separate approval)
 
 Planned technologies are subject to architectural review
 before implementation.

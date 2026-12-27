@@ -180,3 +180,44 @@ def test_directory_list_counts_approved_sources(api, monkeypatch):
     ]
     statement = session.execute.call_args.args[0]
     assert "GROUP BY" in str(statement.compile(dialect=postgresql.dialect()))
+
+
+def test_all_export_count_and_download(api):
+    client, session = api
+    session.scalar.return_value = 12
+    params = [
+        ("actual_country_code", "de"),
+        ("requested_country_code", "fr"),
+        ("has_email", "true"),
+        ("lead_score_min", "80"),
+    ]
+    count = client.get("/api/v1/exports/all/count", params=params)
+    assert count.status_code == 200
+    assert count.json() == {"record_count": 12}
+    count_sql = str(
+        session.scalar.call_args.args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "count(" in count_sql.lower()
+
+    paths = []
+
+    def fake_export(db, output_path, *, file_format, filters):
+        assert db is session
+        assert file_format == "xlsx"
+        assert filters.actual_country_codes == ("de",)
+        assert filters.requested_country_codes == ("fr",)
+        path = Path(output_path)
+        paths.append(path)
+        path.write_bytes(b"workbook")
+        return 12
+
+    with patch(
+        "src.lead_intelligence.api.exports.export_all_filtered",
+        side_effect=fake_export,
+    ):
+        response = client.get("/api/v1/exports/all", params=params)
+    assert response.status_code == 200
+    assert response.content == b"workbook"
+    assert response.headers["x-export-row-count"] == "12"
+    assert response.headers["cache-control"] == "no-store"
+    assert not paths[0].parent.exists()

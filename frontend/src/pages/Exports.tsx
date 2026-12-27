@@ -6,18 +6,20 @@ import type { Country, CountryExportCount, LocationPage, User } from '../api/typ
 import { sessionKey } from '../auth/session'
 import SearchableSelect from '../components/SearchableSelect'
 import FilteredExports from './FilteredExports'
+import AllExports from './AllExports'
 
 const pageSize = 100
 
 export default function Exports({ user }: { user: User }) {
-  const [mode, setMode] = useState<'requested' | 'actual' | 'directory'>('requested')
+  const [mode, setMode] = useState<'requested' | 'actual' | 'directory' | 'all'>('requested')
   return <>
     <div className="actions" role="group" aria-label="Export method">
       <button className="secondary" aria-pressed={mode === 'requested'} onClick={() => setMode('requested')}>Requested location</button>
       <button className="secondary" aria-pressed={mode === 'actual'} onClick={() => setMode('actual')}>Actual location / Others</button>
       <button className="secondary" aria-pressed={mode === 'directory'} onClick={() => setMode('directory')}>Website directory</button>
+      <button className="secondary" aria-pressed={mode === 'all'} onClick={() => setMode('all')}>Export all businesses</button>
     </div>
-    {mode === 'requested' ? <RequestedExports user={user} /> : <FilteredExports key={mode} user={user} mode={mode} />}
+    {mode === 'requested' ? <RequestedExports user={user} /> : mode === 'all' ? <AllExports user={user} /> : <FilteredExports key={mode} user={user} mode={mode} />}
   </>
 }
 

@@ -104,6 +104,8 @@ def test_openapi_exposes_routes(client):
         "/api/v1/jobs/{job_id}",
         "/api/v1/locations",
         "/api/v1/exports",
+        "/api/v1/exports/all/count",
+        "/api/v1/exports/all",
         "/api/v1/auth/login",
         "/api/v1/auth/me",
         "/api/v1/auth/logout",
@@ -123,6 +125,18 @@ def test_openapi_exposes_routes(client):
         "/api/v1/lead-groups/{group_id}/members",
         "/api/v1/lead-groups/{group_id}/export",
         "/api/v1/businesses",
+        "/api/v1/email-campaigns",
+        "/api/v1/email-campaigns/{campaign_id}",
+        "/api/v1/email-campaigns/{campaign_id}/content",
+        "/api/v1/email-campaigns/{campaign_id}/lawful-basis",
+        "/api/v1/email-campaigns/{campaign_id}/import/preview",
+        "/api/v1/email-campaigns/{campaign_id}/import",
+        "/api/v1/email-campaigns/{campaign_id}/import-businesses",
+        "/api/v1/email-campaigns/{campaign_id}/recipients",
+        "/api/v1/email-campaigns/{campaign_id}/template",
+        "/api/v1/email-campaigns/{campaign_id}/launch",
+        "/api/v1/email-campaigns/suppression",
+        "/api/v1/email-templates",
     }
 
 

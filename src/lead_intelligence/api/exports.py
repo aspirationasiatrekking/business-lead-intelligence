@@ -1,10 +1,14 @@
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import distinct, func, select
+from starlette.background import BackgroundTask
 
 from src.lead_intelligence.api.job_schemas import ErrorResponse, SearchInput
 from src.lead_intelligence.api.jobs import SessionDep
@@ -13,6 +17,11 @@ from src.lead_intelligence.database.models import (
     SearchJobRecord,
     SearchQueryRecord,
     SearchResultRecord,
+)
+from src.lead_intelligence.database.services.all_exports import (
+    ExportFilters,
+    count_filtered_businesses,
+    export_all_filtered,
 )
 from src.lead_intelligence.database.services.directory_export import (
     actual_locations_statement,
@@ -52,6 +61,64 @@ class LocationPage(BaseModel):
 class CountryExportCount(BaseModel):
     country_code: str
     business_count: int
+
+
+class AllExportCount(BaseModel):
+    record_count: int
+
+
+def export_filter_query(
+    actual_country_code: Annotated[list[str] | None, Query()] = None,
+    actual_city: Annotated[str | None, Query(max_length=512)] = None,
+    requested_country_code: Annotated[list[str] | None, Query()] = None,
+    lead_group_id: Annotated[list[UUID] | None, Query()] = None,
+    has_email: bool | None = None,
+    has_phone: bool | None = None,
+    has_website: bool | None = None,
+    complete_contact: bool | None = None,
+    lead_score_min: Annotated[int | None, Query(ge=0, le=100)] = None,
+    lead_score_max: Annotated[int | None, Query(ge=0, le=100)] = None,
+    category: Annotated[str | None, Query(max_length=256)] = None,
+    source_type: Annotated[list[str] | None, Query()] = None,
+    discovery_type: Literal["business_search", "website_directory"] | None = None,
+    directory_source: Annotated[str | None, Query(max_length=2048)] = None,
+    website_status: Annotated[str | None, Query(max_length=64)] = None,
+    extraction_status: Annotated[str | None, Query(max_length=32)] = None,
+    verification_status: Annotated[str | None, Query(max_length=64)] = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
+) -> ExportFilters:
+    if any(
+        len(values or ()) > 20
+        for values in (
+            actual_country_code,
+            requested_country_code,
+            lead_group_id,
+            source_type,
+        )
+    ):
+        raise PersistenceValidationError("Too many values in an export filter.")
+    return ExportFilters(
+        actual_country_codes=tuple(actual_country_code or ()),
+        actual_city=actual_city,
+        requested_country_codes=tuple(requested_country_code or ()),
+        lead_group_ids=tuple(lead_group_id or ()),
+        has_email=has_email,
+        has_phone=has_phone,
+        has_website=has_website,
+        complete_contact=complete_contact,
+        lead_score_min=lead_score_min,
+        lead_score_max=lead_score_max,
+        category=category,
+        source_types=tuple(source_type or ()),
+        discovery_type=discovery_type,
+        directory_source=directory_source,
+        website_status=website_status,
+        extraction_status=extraction_status,
+        verification_status=verification_status,
+        created_from=created_from,
+        created_to=created_to,
+    )
 
 
 @router.get("/country-export-count")
@@ -266,3 +333,50 @@ def filtered_export(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/exports/all/count", response_model=AllExportCount)
+def all_export_count(
+    session: SessionDep,
+    filters: Annotated[ExportFilters, Depends(export_filter_query)],
+) -> AllExportCount:
+    return AllExportCount(record_count=count_filtered_businesses(session, filters))
+
+
+@router.get("/exports/all")
+def download_all_export(
+    session: SessionDep,
+    filters: Annotated[ExportFilters, Depends(export_filter_query)],
+    file_format: Annotated[Literal["csv", "xlsx"], Query(alias="format")] = "xlsx",
+) -> FileResponse:
+    filename = f"business-leads-all.{file_format}"
+    directory = TemporaryDirectory(prefix="bli-export-all-")
+    path = Path(directory.name) / filename
+    prepared = False
+    try:
+        row_count = export_all_filtered(
+            session,
+            str(path),
+            file_format=file_format,
+            filters=filters,
+        )
+        response = FileResponse(
+            path,
+            media_type=(
+                "text/csv; charset=utf-8"
+                if file_format == "csv"
+                else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+            filename=filename,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "X-Export-Row-Count": str(row_count),
+            },
+            background=BackgroundTask(directory.cleanup),
+        )
+        prepared = True
+        return response
+    finally:
+        if not prepared:
+            directory.cleanup()

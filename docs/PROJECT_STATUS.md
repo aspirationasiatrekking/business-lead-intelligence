@@ -4,9 +4,29 @@ Last updated: 27 December 2026
 
 ## 1. Current position
 
-Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Branch main. Phases 0–1 established; Phase 2 local stabilization verified, final documentation/commit/CI gate pending; Phase 3 international CLI core verified with deferred enrichment. Phase 4 database design is next after checkpoint closure. Not production-ready.
+Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Current checkout: `fix/worker-error-recovery`. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
 
-An implementation branch `feature/country-exports-lead-groups` now contains country-wide requested-location exports and a custom shared lead-group implementation for local verification. These features are not migrated or deployed.
+The prior `feature/country-exports-lead-groups` work and the current checkout contain country-wide requested-location exports, shared lead groups, and the changes described below. Those uncommitted changes are not migrated or deployed.
+
+Current uncommitted workspace changes also add combined-filter Export All and
+draft-only email campaign preparation. The campaign work includes bounded
+CSV/XLSX imports, personalized plain-text previews, reusable templates, a
+workspace-wide suppression list, import from existing canonical businesses,
+and a new Alembic revision. Its migration has only been compiled offline; it
+has not been applied to any database. Outbound email remains disabled, and
+these changes have not been committed or deployed.
+
+Local verification on 27 December 2026:
+
+- Backend: 2,475 passed; 90% statement coverage (8,088 statements, 834 missed).
+- Frontend: 37 tests passed; ESLint and TypeScript/Vite production build passed.
+- Ruff lint/format, `pip check`, and `git diff --check` passed.
+- Campaign migration graph has one head and offline SQL generation passed;
+  no database connection or migration execution was used. Outbound email
+  remains disabled.
+- Three test-environment/dependency warnings remain: an unrecognized pytest
+  asyncio option, an OpenTelemetry deprecation, and a Starlette/httpx
+  deprecation.
 
 ## 2. Verified checkpoint
 
@@ -41,8 +61,9 @@ Initial Kathmandu/London/Denver runs returned and exported 10 businesses each (3
 
 ## 6. Next tasks
 
-1. Review and stage synchronized documentation and .env.example; scan staged changes again.
-2. Commit, push and verify CI for exact new commit; record final checkpoint.
+1. Review the uncommitted combined-export and campaign-preparation changes.
+2. Commit, push and verify CI only when explicitly authorized; record the
+   resulting checkpoint.
 3. Phase 4: design PostgreSQL schema and identity constraints, select ORM/migrations, establish test database, implement transactional persistence and duplicate query handling, historical contact/website preservation, geographic caching and database exports.
 4. Continue phases 5–12 in ROADMAP.md; design auth before exposing protected operations. No premature concurrency or Playwright.
 

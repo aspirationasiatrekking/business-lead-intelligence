@@ -287,6 +287,20 @@ interactive business management dashboard.
 - A canonical business can belong to multiple lead groups without changing its identity.
 - Lead-group membership batches are bounded and cannot create orphan memberships.
 
+### FR-17: Safe Email Campaign Drafting
+
+- Authenticated employees can create and manage their own campaign drafts and reusable plain-text templates.
+- Drafts can import CSV or XLSX recipients with business name and email required; supported optional fields are country, city, website and contact person.
+- Imports are bounded to 5 MiB and 1,000 data rows, validate email syntax without network delivery checks, report invalid rows, and deduplicate recipients by normalized email within a campaign.
+- Drafts can also select stored canonical businesses and snapshot their existing email contacts; missing or invalid contacts are reported. This operation must never modify canonical business records.
+- Recipient import must check the workspace-wide suppression list and must not overwrite canonical business records.
+- Template placeholders are restricted to business name, country, city, website and contact person.
+- Campaign previews must render only plain text; imported values must never be treated as executable markup.
+- Employees must explicitly attest that they have established an appropriate lawful basis before a draft is marked ready.
+- Manual suppressions apply workspace-wide and immediately suppress pending recipients.
+- **Outbound delivery is disabled.** No provider, sender identity, worker, or launch approval is configured in this release. A launch request must fail closed; this requirement does not authorize actual sending.
+- Enabling delivery requires separate approval, provider and sender configuration, legal/privacy review, unsubscribe handling, delivery controls, and verified operational tests.
+
 ### FR-15: Error Reporting
 
 - Display understandable errors to users.

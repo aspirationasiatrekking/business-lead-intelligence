@@ -14,6 +14,11 @@ from src.lead_intelligence.database.models import (
     BusinessRecord,
     BusinessSourceRecord,
     ContactSourceRecord,
+    EmailCampaignEventRecord,
+    EmailCampaignRecipientRecord,
+    EmailCampaignRecord,
+    EmailSuppressionRecord,
+    EmailTemplateRecord,
     LeadGroupMembershipRecord,
     LeadGroupRecord,
     ProcessingFailureRecord,
@@ -32,6 +37,11 @@ MODELS = (
     SearchJobRecord,
     SearchResultRecord,
     ProcessingFailureRecord,
+    EmailCampaignRecord,
+    EmailCampaignRecipientRecord,
+    EmailTemplateRecord,
+    EmailSuppressionRecord,
+    EmailCampaignEventRecord,
     LeadGroupRecord,
     LeadGroupMembershipRecord,
 )
@@ -49,6 +59,11 @@ EXPECTED_TABLES = {
     "user_sessions",
     "lead_groups",
     "lead_group_memberships",
+    "email_campaigns",
+    "email_campaign_recipients",
+    "email_templates",
+    "email_suppressions",
+    "email_campaign_events",
 }
 
 

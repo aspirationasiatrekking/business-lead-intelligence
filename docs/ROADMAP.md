@@ -798,6 +798,22 @@ application for real business discovery operations.
 Future enhancements require explicit approval and
 must not delay the initial production release.
 
+## Email Campaign Drafting — Delivery Not Approved
+
+- [x] Add user-owned campaign, recipient, template, suppression and event models.
+- [x] Add bounded CSV/XLSX parsing, offline email syntax checks, row validation and duplicate handling.
+- [x] Allow campaign recipients to be snapshotted from selected canonical businesses without modifying their records.
+- [x] Add campaign APIs, owner checks, reusable plain-text templates and personalization previews.
+- [x] Add a workspace-wide suppression list checked on import.
+- [x] Keep outbound launch disabled and add a fail-closed launch response.
+- [x] Add focused campaign API, ownership, suppression and import boundary tests.
+- [ ] Review the migration and apply it only through the approved migration process.
+- [ ] Obtain separate legal/privacy, provider and sender approval before implementing any delivery path.
+- [ ] Design unsubscribe tokens, provider webhooks, rate limits, retries, uncertain-send handling, and pause/resume/cancel behavior before delivery work.
+
+The current implementation is draft-only. No campaign mail is sent, and no
+campaign migration has been applied to production.
+
 ---
 
 ## Roadmap Maintenance Rules

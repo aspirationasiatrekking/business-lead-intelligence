@@ -225,3 +225,21 @@ remain disabled by default. Production readiness has not been verified.
 - Full backend suite: 2,426 passed; 91% statement coverage.
 - `pip check`, Ruff lint, and Ruff format checks passed.
 - Pytest reported three existing environment/dependency warnings: an unrecognized `asyncio_default_fixture_loop_scope` option, an OpenTelemetry deprecation, and a Starlette/httpx deprecation. These are unrelated to the worker configuration change.
+
+## 27 December 2026 — Combined Exports and Campaign Drafts
+
+### Completed
+
+- Added filtered Export All count/download APIs and CSV/XLSX generation, plus the frontend filter and download flow.
+- Added authenticated, owner-scoped campaign drafts and templates, bounded CSV/XLSX and canonical-business recipient imports, plain-text personalization previews, and suppression handling.
+- Kept outbound campaign launch fail-closed; no email provider was configured and no message was sent.
+- Added migration `b7e6a9140c32_add_email_campaign_foundation.py`, dependent on `4a8c2d1e5f60`. Verified the migration graph and generated SQL offline only; it has not been applied to any database.
+- Updated project documentation to reflect the verified implementation and draft-only campaign boundary.
+
+### Verification
+
+- Backend: 2,475 tests passed; 90% statement coverage (8,088 statements, 834 missed).
+- Frontend: 37 tests passed; ESLint and TypeScript/Vite production build passed.
+- `pip check`, Ruff lint, Ruff format check, Alembic single-head/offline SQL checks, and `git diff --check` passed.
+- Three non-failing warnings remain: an unrecognized pytest asyncio configuration option, an OpenTelemetry deprecation, and a Starlette/httpx deprecation.
+- No production database was contacted. No commit, push, deployment, or email sending was performed.

@@ -5,6 +5,13 @@ from src.lead_intelligence.database.models.business import (
     BusinessSourceRecord,
     ContactSourceRecord,
 )
+from src.lead_intelligence.database.models.email_campaign import (
+    EmailCampaignEventRecord,
+    EmailCampaignRecipientRecord,
+    EmailCampaignRecord,
+    EmailSuppressionRecord,
+    EmailTemplateRecord,
+)
 from src.lead_intelligence.database.models.lead_group import (
     LeadGroupMembershipRecord,
     LeadGroupRecord,
@@ -29,4 +36,9 @@ __all__ = [
     "UserSessionRecord",
     "LeadGroupRecord",
     "LeadGroupMembershipRecord",
+    "EmailCampaignRecord",
+    "EmailCampaignRecipientRecord",
+    "EmailTemplateRecord",
+    "EmailSuppressionRecord",
+    "EmailCampaignEventRecord",
 ]

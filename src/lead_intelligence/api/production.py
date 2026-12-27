@@ -1,6 +1,7 @@
 """Explicit production HTTP policy and compiled frontend hosting."""
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,6 +13,10 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_BODY_BYTES = 16 * 1024
+MAX_CAMPAIGN_IMPORT_BODY_BYTES = 5 * 1024 * 1024
+CAMPAIGN_IMPORT_PATH = re.compile(
+    r"^/api/v1/email-campaigns/[0-9a-fA-F-]{36}/import(?:/preview)?$"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,12 +91,18 @@ class SecurityMiddleware:
             await response(scope, receive, secured_send)
 
         if scope["method"] in {"POST", "PATCH", "PUT", "DELETE"}:
+            body_limit = (
+                MAX_CAMPAIGN_IMPORT_BODY_BYTES
+                if scope["method"] == "POST"
+                and CAMPAIGN_IMPORT_PATH.fullmatch(scope["path"])
+                else MAX_BODY_BYTES
+            )
             lengths = [v for k, v in scope["headers"] if k == b"content-length"]
             if lengths:
                 if len(lengths) != 1 or not lengths[0].isdigit():
                     await reject(400)
                     return
-                if len(lengths[0]) > 10 or int(lengths[0]) > MAX_BODY_BYTES:
+                if len(lengths[0]) > 10 or int(lengths[0]) > body_limit:
                     await reject(413)
                     return
             body = bytearray()
@@ -100,7 +111,7 @@ class SecurityMiddleware:
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")
-                if len(body) + len(chunk) > MAX_BODY_BYTES:
+                if len(body) + len(chunk) > body_limit:
                     await reject(413)
                     return
                 body.extend(chunk)
@@ -141,6 +152,7 @@ def mount_frontend(app: FastAPI, directory: Path) -> None:
         "/jobs",
         "/jobs/{job_id}",
         "/exports",
+        "/campaigns",
         "/employees",
         "/password",
     ):

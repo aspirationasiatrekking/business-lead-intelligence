@@ -326,6 +326,32 @@ Country-wide requested-location exports join canonical business IDs through comp
 
 Lead groups are normalized shared workspace resources. `lead_groups` stores name metadata and creator attribution; `lead_group_memberships` provides a unique foreign-key association to canonical businesses. Membership changes are bounded, transactional and constrained by PostgreSQL uniqueness and cascading foreign keys.
 
+## ADR-022: Email Campaign Drafts Without Delivery
+
+Status: Implemented locally; outbound delivery deferred
+
+Decision:
+Support authenticated user-owned campaign drafts, reusable plain-text
+templates, bounded CSV/XLSX recipient imports, personalization previews,
+and workspace-wide suppressions. Keep outbound delivery hard-disabled.
+
+Reason:
+Draft preparation is useful, but sending requires separate legal/privacy,
+sender identity, provider, unsubscribe, operational, and security review.
+
+Consequences:
+- Imports are limited to 5 MiB and 1,000 data rows and never change canonical
+  business records. Employees may separately snapshot existing canonical
+  business email contacts into a campaign; business/contact records remain
+  unchanged.
+- Email syntax is checked offline; it does not establish ownership,
+  deliverability, or lawful use.
+- Suppressions are global to the workspace and applied during import.
+- Launch API calls fail closed. No provider credentials or sending worker are
+  configured.
+- The campaign schema is a new local Alembic revision. It has not been applied
+  to production and must not be presented as deployed.
+
 ## Pending Technical Decisions
 
 The following require further evaluation:

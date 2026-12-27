@@ -28,7 +28,33 @@ The synchronous CLI delegates to `LeadPipelineService`:
 
 Search service owns and closes the provider before contact extraction. Per-business exceptions are isolated; search failure on the first page propagates. Search and business geography are distinct. Website and contact provenance are retained internally. Organic fallback defaults to zero logical searches, maximum 10, and evaluates up to five candidates per request using name and phone evidence.
 
-The current system has no persistence, API, queue or frontend. See BACKEND_AUDIT.md for security bounds and residual risks.
+The repository also includes authenticated FastAPI routes, PostgreSQL persistence,
+Alembic migrations, a database-backed discovery worker, and a React frontend.
+Production readiness remains unverified. See BACKEND_AUDIT.md for security bounds
+and residual risks.
+
+### Email Campaign Drafting
+
+Authenticated campaign routes use the dedicated email-campaign service and
+PostgreSQL tables. CSV/XLSX imports are accepted only on campaign import routes
+with a 5 MiB request cap, 1,000-row cap, syntax-only email validation, and
+campaign-local normalized-email deduplication. Uploads create campaign recipient
+rows and never modify canonical business data.
+
+Employees may instead select up to 100 canonical businesses per request. Their
+existing email contacts are copied into recipient snapshots with a nullable
+business foreign key; no business or contact rows are changed. This path is
+limited to 1,000 contacts per request and reports missing/invalid contacts.
+
+Templates are restricted to plain text and a fixed placeholder allowlist.
+Workspace-wide suppressions are checked during import and immediately mark
+pending or queued recipients as suppressed. Transaction-scoped PostgreSQL
+advisory locks serialize suppression and recipient imports for each normalized
+email so concurrent imports cannot bypass a committed suppression. No email
+provider or outbound worker is enabled; launch requests fail closed.
+Campaign-table schema
+is defined in a local Alembic revision and must be reviewed and applied
+separately before deployment.
 
 ## 3. Current Repository Structure
 
@@ -160,7 +186,7 @@ remain subject to architectural review.
 
 ## 6. Frontend Layer
 
-Planned technology: React.
+Implemented technology: React and TypeScript.
 
 Responsibilities:
 
@@ -177,7 +203,7 @@ or business discovery logic.
 
 ## 7. API Layer
 
-Planned technology: FastAPI.
+Implemented technology: FastAPI.
 
 Responsibilities:
 
@@ -215,9 +241,12 @@ The queue technology has not been selected.
 
 ## 9. Persistence Layer
 
-PostgreSQL is the proposed next implementation target, consistent with README; schema, ORM and migration choices require Phase 4 review.
+PostgreSQL with SQLAlchemy and Alembic is implemented for current business,
+search, authentication, and lead-group data. Campaign persistence is defined
+in a local migration and remains un-applied until it passes the approved
+migration process.
 
-The conceptual entities include:
+The persistent entities include:
 
 - Users
 - Businesses
@@ -229,6 +258,10 @@ The conceptual entities include:
 - Processing failures
 - Lead groups
 - Lead group memberships
+- Email campaigns and recipients
+- Reusable email templates
+- Workspace-wide email suppressions
+- Provider event records (for a future approved provider integration)
 
 A business may be discovered by multiple searches.
 
@@ -237,8 +270,8 @@ unnecessarily duplicated.
 
 Country and city filters must be supported.
 
-The final schema will be designed during the
-database development phase.
+Campaign recipient snapshots preserve their optional canonical business
+reference without changing the underlying business/contact records.
 
 ## 10. Security Architecture
 

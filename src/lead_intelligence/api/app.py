@@ -17,6 +17,12 @@ from src.lead_intelligence.api.auth import (
     router as auth_router,
 )
 from src.lead_intelligence.api.dependencies import build_runtime_engine
+from src.lead_intelligence.api.email_campaigns import (
+    router as email_campaigns_router,
+)
+from src.lead_intelligence.api.email_campaigns import (
+    templates_router as email_templates_router,
+)
 from src.lead_intelligence.api.errors import register_error_handlers
 from src.lead_intelligence.api.exports import router as exports_router
 from src.lead_intelligence.api.jobs import router as jobs_router
@@ -123,6 +129,8 @@ def create_app(
     application.include_router(exports_router, dependencies=[Depends(require_user)])
     application.include_router(lead_groups_router)
     application.include_router(business_router)
+    application.include_router(email_campaigns_router)
+    application.include_router(email_templates_router)
     if production.enabled:
         mount_frontend(application, production.frontend_dir)
     return application

@@ -12,6 +12,7 @@ import JobDetail from './pages/JobDetail'
 import Exports from './pages/Exports'
 import Employees from './pages/Employees'
 import LeadGroups from './pages/LeadGroups'
+import EmailCampaigns from './pages/EmailCampaigns'
 
 export default function App() {
   const client = useQueryClient()
@@ -38,6 +39,7 @@ export default function App() {
       <Route path="jobs/:jobId" element={<JobDetail user={user} />} />
       <Route path="exports" element={<Exports user={user} />} />
       <Route path="groups" element={<LeadGroups />} />
+      <Route path="campaigns" element={<EmailCampaigns />} />
       <Route path="employees" element={<Employees user={user} />} />
       <Route path="password" element={<ChangePassword required={false} onLogout={logout} />} />
       <Route path="*" element={<Navigate to="/" replace />} />

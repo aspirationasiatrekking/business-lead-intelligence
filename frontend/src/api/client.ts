@@ -83,9 +83,93 @@ export async function downloadFilteredExport(filters: URLSearchParams, format: E
   return response.blob()
 }
 
+export type AllExportCount = { record_count: number }
+export type AllExportDownload = { blob: Blob; rowCount: number }
+
+export async function countAllExport(filters: URLSearchParams, signal?: AbortSignal): Promise<AllExportCount> {
+  const query = new URLSearchParams(filters)
+  const response = await request(`/api/v1/exports/all/count?${query}`, { signal })
+  return await response.json() as AllExportCount
+}
+
+export async function downloadAllExport(filters: URLSearchParams, format: ExportFormat, signal?: AbortSignal): Promise<AllExportDownload> {
+  const params = new URLSearchParams(filters)
+  params.set('format', format)
+  const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const response = await request(`/api/v1/exports/all?${params}`, { signal }, mime)
+  if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) {
+    throw new Error('Unexpected export response')
+  }
+  const rowCount = Number(response.headers.get('X-Export-Row-Count'))
+  if (!Number.isSafeInteger(rowCount) || rowCount < 0) {
+    throw new Error('Missing export row count')
+  }
+  return { blob: await response.blob(), rowCount }
+}
+
 export async function downloadLeadGroup(groupId: string, format: ExportFormat, signal?: AbortSignal): Promise<Blob> {
   const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   const response = await request(`/api/v1/lead-groups/${encodeURIComponent(groupId)}/export?format=${format}`, { signal }, mime)
   if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) throw new Error('Unexpected export response')
   return response.blob()
+}
+
+export type EmailCampaign = {
+  id: string
+  name: string
+  status: string
+  recipient_count: number
+  lawful_basis_confirmed: boolean
+  created_at: string
+  updated_at: string
+  subject_template?: string | null
+  body_text_template?: string | null
+}
+
+export type CampaignImportResult = {
+  added: number
+  suppressed: number
+  skipped_duplicates: number
+  invalid_rows: { row: number; message: string }[]
+}
+
+export type CampaignImportPreview = {
+  total_rows: number
+  valid_rows: number
+  errors: { row: number; message: string }[]
+}
+
+export async function uploadCampaignImport(
+  campaignId: string,
+  file: File,
+  preview: boolean,
+  signal?: AbortSignal,
+): Promise<CampaignImportPreview | CampaignImportResult> {
+  const format = file.name.toLowerCase().endsWith('.csv') ? 'csv'
+    : file.name.toLowerCase().endsWith('.xlsx') ? 'xlsx' : null
+  if (!format || file.size === 0 || file.size > 5 * 1024 * 1024) {
+    throw new Error('Choose a non-empty CSV or XLSX file no larger than 5 MiB.')
+  }
+  const mediaType = format === 'csv' ? 'text/csv'
+    : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const endpoint = `/api/v1/email-campaigns/${encodeURIComponent(campaignId)}/import${preview ? '/preview' : ''}?format=${format}`
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': mediaType, 'X-BLI-CSRF': '1' },
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    signal,
+    body: file,
+  })
+  if (!response.ok) {
+    const result: unknown = await response.json().catch(() => null)
+    const code = result && typeof result === 'object' && 'code' in result && typeof result.code === 'string'
+      ? result.code : undefined
+    const detail = result && typeof result === 'object' && 'detail' in result && typeof result.detail === 'string'
+      ? result.detail : undefined
+    if (response.status < 500 && detail) throw new Error(detail)
+    throw new ApiError(response.status, code)
+  }
+  return await response.json() as CampaignImportPreview | CampaignImportResult
 }
