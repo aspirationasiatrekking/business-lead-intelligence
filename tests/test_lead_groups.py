@@ -40,6 +40,31 @@ def test_membership_batch_size():
         service.add_members(uuid4(), [uuid4() for _ in range(101)])
 
 
+def test_group_list_allows_one_lookahead_row():
+    session = MagicMock()
+    session.execute.return_value.all.return_value = []
+    service = LeadGroupService(session)
+
+    assert service.list(limit=101) == []
+    session.execute.assert_called_once()
+
+    with pytest.raises(PersistenceValidationError):
+        service.list(limit=102)
+
+
+def test_group_member_list_allows_one_lookahead_row():
+    session = MagicMock()
+    session.scalar.return_value = uuid4()
+    session.scalars.return_value.all.return_value = []
+    service = LeadGroupService(session)
+
+    assert service.list_members(uuid4(), limit=101) == []
+    session.scalars.assert_called_once()
+
+    with pytest.raises(PersistenceValidationError):
+        service.list_members(uuid4(), limit=102)
+
+
 def test_lead_group_migration_offline_sql(monkeypatch):
     file = (
         Path(__file__).resolve().parents[1]

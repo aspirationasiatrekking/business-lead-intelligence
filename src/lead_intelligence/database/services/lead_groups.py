@@ -23,6 +23,8 @@ from src.lead_intelligence.exporters.excel_exporter import export_businesses_to_
 
 MAX_GROUP_SIZE = 10_000
 MAX_MEMBERSHIP_BATCH = 100
+MAX_GROUP_PAGE_SIZE = 100
+_MAX_GROUP_LOOKAHEAD = MAX_GROUP_PAGE_SIZE + 1
 
 
 def normalize_group_name(name: str) -> str:
@@ -51,7 +53,7 @@ class LeadGroupService:
     def list(
         self, limit: int = 100, offset: int = 0
     ) -> list[tuple[LeadGroupRecord, int]]:
-        if not 1 <= limit <= 100 or not 0 <= offset <= 2_147_483_647:
+        if not 1 <= limit <= _MAX_GROUP_LOOKAHEAD or not 0 <= offset <= 2_147_483_647:
             raise PersistenceValidationError("Invalid pagination.")
         count = (
             select(
@@ -233,7 +235,7 @@ class LeadGroupService:
             is None
         ):
             raise RecordNotFoundError("Lead group not found.")
-        if not 1 <= limit <= 100 or not 0 <= offset <= 2_147_483_647:
+        if not 1 <= limit <= _MAX_GROUP_LOOKAHEAD or not 0 <= offset <= 2_147_483_647:
             raise PersistenceValidationError("Invalid pagination.")
         statement = (
             select(BusinessRecord)
