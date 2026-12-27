@@ -3,11 +3,11 @@ import type { FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, downloadLeadGroup, errorMessage } from '../api/client'
 import type { ExportFormat } from '../api/client'
-import type { LeadGroup, LeadGroupPage, LeadGroupMembers, StoredBusinessPage, User } from '../api/types'
+import type { LeadGroup, LeadGroupPage, LeadGroupMembers, StoredBusinessPage } from '../api/types'
 
 const PAGE_SIZE = 100
 
-export default function LeadGroups(_props: { user: User }) {
+export default function LeadGroups() {
   const client = useQueryClient()
   const [offset, setOffset] = useState(0)
   const [selectedId, setSelectedId] = useState('')

@@ -37,7 +37,7 @@ export default function App() {
       <Route path="jobs" element={<JobHistory user={user} />} />
       <Route path="jobs/:jobId" element={<JobDetail user={user} />} />
       <Route path="exports" element={<Exports user={user} />} />
-      <Route path="groups" element={<LeadGroups user={user} />} />
+      <Route path="groups" element={<LeadGroups />} />
       <Route path="employees" element={<Employees user={user} />} />
       <Route path="password" element={<ChangePassword required={false} onLogout={logout} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
