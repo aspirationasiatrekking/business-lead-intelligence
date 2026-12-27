@@ -18,6 +18,7 @@ from src.lead_intelligence.database.services.directory_persistence import (
 )
 from src.lead_intelligence.database.services.request_budget import (
     RequestBudget,
+    RequestBudgetExceeded,
     reserve_attempt,
 )
 from src.lead_intelligence.database.services.worker import (
@@ -50,6 +51,38 @@ def require_no_running_jobs(factory: sessionmaker[Session]) -> None:
             raise PersistenceConflictError("A running job requires operator review")
 
 
+def fail_running_job(
+    session: Session,
+    repo: SearchRepository,
+    job: SearchJobRecord,
+    *,
+    interrupted: bool,
+) -> None:
+    warning = (
+        "Operator recovered interrupted job; provider usage may be incomplete."
+        if interrupted
+        else "Worker execution failed; provider usage may be incomplete."
+    )
+    job.warnings = [*(job.warnings or []), warning]
+    job.stop_reason = "interrupted" if interrupted else "worker_error"
+    session.flush()
+    repo.finish(job.id, "failed")
+
+
+def settle_worker_job(
+    factory: sessionmaker[Session], job_id: UUID, *, interrupted: bool
+) -> str | None:
+    """Fail an active job after a worker error without replaying its requests."""
+    with factory.begin() as session:
+        repo = SearchRepository(session)
+        job = repo.get_job(job_id, lock=True)
+        if job is None:
+            return None
+        if job.status == "running":
+            fail_running_job(session, repo, job, interrupted=interrupted)
+        return job.status
+
+
 def manage_job(
     engine: Engine,
     factory: sessionmaker[Session],
@@ -66,14 +99,9 @@ def manage_job(
             if job is None or job.status != expected:
                 raise PersistenceConflictError("Job is not in the expected state")
             if recover:
-                job.warnings = [
-                    *(job.warnings or []),
-                    "Operator recovered interrupted job; "
-                    "provider usage may be incomplete.",
-                ]
-                job.stop_reason = "interrupted"
-                session.flush()
-            repo.finish(job_id, "failed" if recover else "cancelled")
+                fail_running_job(session, repo, job, interrupted=True)
+            else:
+                repo.finish(job_id, "cancelled")
     print(f"Job {job_id}: {'failed' if recover else 'cancelled'}", flush=True)
 
 
@@ -172,9 +200,35 @@ def run_guarded_worker(
                 print(f"Executing job {selected}", flush=True)
                 runner.connection_check = lambda: check_connection(conn, pid)
                 try:
-                    with guard_serper_requests(guard):
-                        # Keep claim, save and failure transaction boundaries.
-                        status = runner.run(selected)
+                    try:
+                        with guard_serper_requests(guard):
+                            # Keep claim, save and failure transaction boundaries.
+                            status = runner.run(selected)
+                    except KeyboardInterrupt:
+                        status = settle_worker_job(factory, selected, interrupted=True)
+                        if status == "failed":
+                            print(
+                                f"Job {selected}: interrupted and marked failed; "
+                                "provider usage may be incomplete.",
+                                flush=True,
+                            )
+                        raise
+                    except RequestBudgetExceeded:
+                        raise
+                    except Exception as exc:
+                        status = settle_worker_job(factory, selected, interrupted=False)
+                        if status not in {
+                            "completed",
+                            "partial",
+                            "failed",
+                            "cancelled",
+                        }:
+                            raise
+                        print(
+                            f"Job {selected}: {type(exc).__name__}; "
+                            f"status={status}. Continuing worker.",
+                            flush=True,
+                        )
                 finally:
                     runner.connection_check = None
                 check_connection(conn, pid)

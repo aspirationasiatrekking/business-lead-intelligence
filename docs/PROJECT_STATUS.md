@@ -37,7 +37,7 @@ Initial Kathmandu/London/Denver runs returned and exported 10 businesses each (3
 - SSRF controls are locally tested, not a substitute for production network isolation. DNS/time budgets are cooperative; per-session rate limits are not shared worker limits. Review private httpcore transport integration on upgrades.
 - Direct dependencies are pinned, transitive locking and automated recurring security scanning remain pending. Secret scans are not guarantees.
 - Atomic export protects individual files, not the Excel/CSV pair as a transaction. Live CSV parity was not independently inspected.
-- Persistent identity, historical data merging, job recovery, authentication, structured operational logging, deployment and backups remain unimplemented.
+- Persistent identity, historical data merging, bounded job retries, structured operational logging, deployment and backups remain incomplete. The worker now terminalizes interrupted active jobs without replaying them.
 
 ## 6. Next tasks
 

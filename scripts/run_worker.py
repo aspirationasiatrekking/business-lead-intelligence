@@ -69,7 +69,9 @@ def main() -> int:
         return 0
     except KeyboardInterrupt:
         print(
-            "Worker interrupted. Check job status before restarting.", file=sys.stderr
+            "Worker interrupted. If a job was running, it was marked failed; "
+            "check job status before restarting.",
+            file=sys.stderr,
         )
         return 130
     except Exception as exc:

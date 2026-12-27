@@ -495,14 +495,14 @@ documented and tested API operations.
 - [ ] Persist failure information
 - [ ] Implement bounded job retries
 - [ ] Implement job timeout handling
-- [ ] Handle interrupted jobs
+- [x] Handle interrupted jobs
 - [ ] Review cancellation behavior
 - [ ] Prevent unintended duplicate execution
 - [ ] Enforce shared Serper rate limits
 - [ ] Enforce shared API usage limits
 - [ ] Enforce bounded worker resources
 - [ ] Test simultaneous job submissions
-- [ ] Test worker failure and recovery
+- [x] Test worker failure and recovery
 - [ ] Test partial job completion
 
 Exit criteria:
