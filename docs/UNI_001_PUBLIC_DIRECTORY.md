@@ -1,8 +1,10 @@
 # UNI-001 public static directory preview
 
 Opt in with `BLI_GENERIC_DIRECTORIES=1` in both the development API and worker
-process environments. Keep this off in production until live and security tests
-pass. The existing `BLI_DIRECTORY_ENABLED=1` API switch remains required.
+process environments. The worker reads these directory settings from the root
+`.env` unless overridden by its process environment. Keep this off in production
+until live and security tests pass. The existing `BLI_DIRECTORY_ENABLED=1` API
+switch remains required.
 
 Supports public HTTPS pages with ordinary paths and optional single numeric
 pagination parameters (`page`, `p`, `offset`, `start`). CATO and registered

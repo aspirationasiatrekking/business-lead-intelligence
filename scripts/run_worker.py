@@ -1,10 +1,13 @@
 """Trusted-host worker CLI. Paid work requires an explicit execution mode."""
 
 import argparse
+import os
 import sys
 from functools import partial
 from pathlib import Path
 from uuid import UUID
+
+from dotenv import dotenv_values
 
 from src.lead_intelligence.database.engine import create_database_engine
 from src.lead_intelligence.database.services.guarded_worker import (
@@ -19,6 +22,15 @@ from src.lead_intelligence.services.business_search import BusinessSearchService
 from src.lead_intelligence.services.contact_discovery import ContactDiscoveryService
 from src.lead_intelligence.services.lead_pipeline import LeadPipelineService
 from src.lead_intelligence.settings import ApplicationSettings
+
+
+def load_worker_directory_environment(env_file: Path) -> None:
+    """Load directory admission settings from .env without overriding the shell."""
+    values = dotenv_values(env_file, interpolate=False)
+    for name in ("BLI_GENERIC_DIRECTORIES", "BLI_HTML_DIRECTORIES"):
+        value = values.get(name)
+        if name not in os.environ and isinstance(value, str):
+            os.environ[name] = value
 
 
 def main() -> int:
@@ -39,6 +51,7 @@ def main() -> int:
     engine = None
     try:
         env_file = Path(__file__).resolve().parents[1] / ".env"
+        load_worker_directory_environment(env_file)
         database = DatabaseSettings.load(env_file)
         if database.username.split(".", 1)[0] != "bli_app":
             raise RuntimeError("Invalid runtime database role.")

@@ -210,3 +210,18 @@ remain disabled by default. Production readiness has not been verified.
 - `pip check`, Ruff lint and Ruff format checks passed.
 - One bounded production job completed with 27 results and 4 reported Serper credits; no unknown-credit responses.
 - GitHub Actions for this worker change: pending.
+
+## 27 December 2026 — Directory Worker Configuration
+
+### Findings and Changes
+
+- Read-only preflight confirmed the reported directory job is still queued and rejected by worker admission as unsupported. The worker `.env` and process environment had neither the generic-directory opt-in nor a reviewed HTML registry.
+- Updated the CLI to load only `BLI_GENERIC_DIRECTORIES` and `BLI_HTML_DIRECTORIES` from the root `.env`; explicit process variables continue to take precedence. No database or provider secrets are loaded by this helper.
+- Did not retry the production job because its API-approved directory configuration is not present in the worker environment. This avoids bypassing the directory approval policy.
+
+### Verification
+
+- Focused worker and directory admission tests: 23 passed.
+- Full backend suite: 2,426 passed; 91% statement coverage.
+- `pip check`, Ruff lint, and Ruff format checks passed.
+- Pytest reported three existing environment/dependency warnings: an unrecognized `asyncio_default_fixture_loop_scope` option, an OpenTelemetry deprecation, and a Starlette/httpx deprecation. These are unrelated to the worker configuration change.

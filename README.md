@@ -115,6 +115,9 @@ python main.py
 ### Running the background worker
 
 The trusted worker reads database and provider settings from the root `.env`.
+It also reads `BLI_GENERIC_DIRECTORIES` and `BLI_HTML_DIRECTORIES` there for
+directory validation; explicit PowerShell environment variables override these
+values. Keep the worker's directory configuration identical to the API's.
 On Windows PowerShell, run:
 
 ```powershell

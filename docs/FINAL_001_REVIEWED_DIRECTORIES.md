@@ -6,9 +6,11 @@ Baseline: e2e9be5902280035db8d3e7ef2bd0ae3f6a126e2.
 
 The CATO adapter and its fixed POST endpoint are unchanged. The API and worker
 can also use an operator-reviewed static HTML page. Configuration is shared
-through the process environment `BLI_HTML_DIRECTORIES` (JSON object, at most
-20 exact HTTPS URLs mapped to simple member-anchor CSS selectors). Default `{}`
-means CATO only. The existing `BLI_DIRECTORY_ENABLED` admission flag remains.
+through `BLI_HTML_DIRECTORIES` (JSON object, at most 20 exact HTTPS URLs mapped
+to simple member-anchor CSS selectors). The API reads its process environment;
+the worker reads the root `.env` unless overridden by its process environment.
+Default `{}` means CATO only. The existing `BLI_DIRECTORY_ENABLED` admission
+flag remains.
 No new database migrations or dependencies are needed.
 
 Example for automated verification only (reserved example domain, not live):
