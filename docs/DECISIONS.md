@@ -318,6 +318,14 @@ Status: Proposed for Phase 4 design review
 
 Use PostgreSQL as the planned relational engine; evaluate SQLAlchemy and Alembic before implementation. Preserve provider identity, search associations, historical contacts, website evidence and freshness. Do not overwrite known values with missing observations. Keep search and actual geography separate.
 
+## ADR-021: Country-wide Exports and Shared Lead Groups
+
+Status: Implemented on feature branch; migration not applied
+
+Country-wide requested-location exports join canonical business IDs through completed or partial business-search executions, filter by `SearchQueryRecord.country_code`, and do not include website-directory discoveries. Existing city exports remain unchanged.
+
+Lead groups are normalized shared workspace resources. `lead_groups` stores name metadata and creator attribution; `lead_group_memberships` provides a unique foreign-key association to canonical businesses. Membership changes are bounded, transactional and constrained by PostgreSQL uniqueness and cascading foreign keys.
+
 ## Pending Technical Decisions
 
 The following require further evaluation:

@@ -17,7 +17,7 @@ export class ApiError extends Error {
 }
 
 type Options = {
-  method?: 'GET' | 'POST' | 'PATCH'
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   body?: unknown
   signal?: AbortSignal
 }
@@ -63,8 +63,9 @@ export function errorMessage(error: unknown): string {
 
 export type ExportFormat = 'csv' | 'xlsx'
 
-export async function downloadExport(country: string, city: string, format: ExportFormat, signal?: AbortSignal): Promise<Blob> {
-  const params = new URLSearchParams({ country_code: country, city, format })
+export async function downloadExport(country: string, city: string | null, format: ExportFormat, signal?: AbortSignal): Promise<Blob> {
+  const params = new URLSearchParams({ country_code: country, scope: city === null ? 'country' : 'city', format })
+  if (city !== null) params.set('city', city)
   const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   const response = await request(`/api/v1/exports?${params}`, { signal }, mime)
   if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) {
@@ -78,6 +79,13 @@ export async function downloadFilteredExport(filters: URLSearchParams, format: E
   params.set('format', format)
   const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   const response = await request(`/api/v1/filtered-exports?${params}`, { signal }, mime)
+  if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) throw new Error('Unexpected export response')
+  return response.blob()
+}
+
+export async function downloadLeadGroup(groupId: string, format: ExportFormat, signal?: AbortSignal): Promise<Blob> {
+  const mime = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const response = await request(`/api/v1/lead-groups/${encodeURIComponent(groupId)}/export?format=${format}`, { signal }, mime)
   if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) throw new Error('Unexpected export response')
   return response.blob()
 }

@@ -105,6 +105,49 @@ Kathmandu, London and Denver searches completed; latest London run returned 10 d
 
 Final documentation and .env.example review, staged secret scan, commit/push and CI verification. Phase 4 database design follows. See BACKEND_AUDIT.md for deferred risks. No production readiness claim.
 
+## 27 December 2026
+
+### Objectives
+
+- Add country-wide requested-location exports.
+- Add shared custom lead-group persistence and management.
+- Preserve city exports and existing CSV/XLSX behavior.
+
+### Completed Work
+
+- Added country-wide canonical-business SQL coverage and export API scope.
+- Added the country-wide scope selector and count UI.
+- Added lead-group and lead-group-membership SQLAlchemy models.
+- Added Alembic revision `4a8c2d1e5f60_add_custom_lead_groups.py`.
+- Added authenticated lead-group CRUD, membership and export endpoints.
+- Added the Lead Groups React page and stored-business selection.
+- Added focused backend and frontend regression tests.
+
+### Verification
+
+- Frontend export scope test: passed.
+- Targeted backend feature tests: 25 passed.
+- Frontend TypeScript/Vite production build: passed.
+- Focused verification completed on feature branch; full suites and final CI remain pending.
+
+### Git Checkpoint
+
+- Branch: `feature/country-exports-lead-groups`
+- Commit: not yet created
+
+### Issues and Blockers
+
+- The lead-group migration is not applied and must not be applied automatically.
+- Full frontend suite showed two timeout failures under parallel test load in unrelated existing test files; targeted export test passed.
+- Full backend suite requires development dependencies and a complete environment rerun.
+
+### Next Tasks
+
+- Complete full backend/frontend verification.
+- Review the migration offline SQL and final diff.
+- Commit on the feature branch.
+- Request approval before migration or deployment.
+
 ## Development Entry Template
 
 ### Date

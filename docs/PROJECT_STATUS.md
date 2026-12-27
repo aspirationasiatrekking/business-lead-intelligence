@@ -1,10 +1,12 @@
 # Business Lead Intelligence — Project Status
 
-Last updated: 26 November 2026 (Day 4)
+Last updated: 27 December 2026
 
 ## 1. Current position
 
 Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Branch main. Phases 0–1 established; Phase 2 local stabilization verified, final documentation/commit/CI gate pending; Phase 3 international CLI core verified with deferred enrichment. Phase 4 database design is next after checkpoint closure. Not production-ready.
+
+An implementation branch `feature/country-exports-lead-groups` now contains country-wide requested-location exports and a custom shared lead-group implementation for local verification. These features are not migrated or deployed.
 
 ## 2. Verified checkpoint
 
@@ -19,6 +21,8 @@ Local verification on 26 November 2026 (Python 3.13.17, Windows):
 ## 3. Implemented core
 
 Structured country/city/query/limit input; paginated Serper Places/Resolve with bounded retry and credit tracking; CID and coordinate mapping, conservative geographic enrichment and identity deduplication; secure HTTP website retrieval; contact discovery and provenance; opt-in organic acquisition and diagnostics; scoring policy v2; shared 16-column Excel/CSV schema and per-file atomic exports; reusable pipeline with progress/failure reports; explicit settings and CI configuration.
+
+Country-wide requested-location exports can select an entire requested country or retain city-specific behavior. Shared lead groups use canonical `BusinessRecord` identities with normalized names and unique memberships. The lead-group API and frontend management interface are implemented pending migration verification.
 
 ## 4. Live evidence
 

@@ -227,6 +227,8 @@ The conceptual entities include:
 - Search jobs
 - Search results
 - Processing failures
+- Lead groups
+- Lead group memberships
 
 A business may be discovered by multiple searches.
 

@@ -14,6 +14,8 @@ from src.lead_intelligence.database.models import (
     BusinessRecord,
     BusinessSourceRecord,
     ContactSourceRecord,
+    LeadGroupMembershipRecord,
+    LeadGroupRecord,
     ProcessingFailureRecord,
     SearchJobRecord,
     SearchQueryRecord,
@@ -30,6 +32,8 @@ MODELS = (
     SearchJobRecord,
     SearchResultRecord,
     ProcessingFailureRecord,
+    LeadGroupRecord,
+    LeadGroupMembershipRecord,
 )
 
 EXPECTED_TABLES = {
@@ -43,6 +47,8 @@ EXPECTED_TABLES = {
     "processing_failures",
     "users",
     "user_sessions",
+    "lead_groups",
+    "lead_group_memberships",
 }
 
 

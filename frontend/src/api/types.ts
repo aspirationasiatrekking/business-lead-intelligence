@@ -64,6 +64,13 @@ export type SearchInput = { country_code: string; city: string; query: string; m
 export type SearchCheck = { exists: boolean; active_job: boolean; refetch_allowed: boolean; latest_job: Job | null }
 export type Location = { country_code: string; city: string; business_count: number }
 export type LocationPage = { items: Location[]; limit: number; offset: number; has_more: boolean }
+export type CountryExportCount = { country_code: string; business_count: number }
+export type LeadGroup = { id: string; name: string; description: string | null; created_by: string; created_at: string; updated_at: string; business_count: number }
+export type LeadGroupPage = { items: LeadGroup[]; limit: number; offset: number; has_more: boolean }
+export type LeadGroupMember = { id: string; name: string; website: string | null; city: string | null; country_code: string | null }
+export type LeadGroupMembers = { items: LeadGroupMember[]; limit: number; offset: number; has_more: boolean }
+export type StoredBusiness = { id: string; name: string; website: string | null; city: string | null; country_code: string | null }
+export type StoredBusinessPage = { items: StoredBusiness[]; limit: number; offset: number; has_more: boolean }
 
 export type Employee = User & {
   role: 'employee'

@@ -5,6 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from src.lead_intelligence.database.exceptions import PersistenceValidationError
 from src.lead_intelligence.database.services.location_export import (
+    country_statement,
     export_location,
     load_location_businesses,
     location_statement,
@@ -22,6 +23,16 @@ def test_location_uses_search_history():
     assert "businesses.id IN" in str(compiled)
     assert "NP" in compiled.params.values()
     assert "kathmandu" in compiled.params.values()
+
+
+def test_country_uses_requested_country_and_excludes_directory_searches():
+    compiled = country_statement("de").compile(dialect=postgresql.dialect())
+    sql = str(compiled).lower()
+    assert "search_queries.country_code" in sql
+    assert "search_jobs.status" in sql
+    assert "search_queries.discovery_type" in sql
+    assert "businesses.id in" in sql
+    assert "website_directory" not in sql
 
 
 def test_empty_location():

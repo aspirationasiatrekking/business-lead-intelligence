@@ -11,6 +11,7 @@ import JobHistory from './pages/JobHistory'
 import JobDetail from './pages/JobDetail'
 import Exports from './pages/Exports'
 import Employees from './pages/Employees'
+import LeadGroups from './pages/LeadGroups'
 
 export default function App() {
   const client = useQueryClient()
@@ -36,6 +37,7 @@ export default function App() {
       <Route path="jobs" element={<JobHistory user={user} />} />
       <Route path="jobs/:jobId" element={<JobDetail user={user} />} />
       <Route path="exports" element={<Exports user={user} />} />
+      <Route path="groups" element={<LeadGroups user={user} />} />
       <Route path="employees" element={<Employees user={user} />} />
       <Route path="password" element={<ChangePassword required={false} onLogout={logout} />} />
       <Route path="*" element={<Navigate to="/" replace />} />

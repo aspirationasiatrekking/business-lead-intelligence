@@ -278,6 +278,15 @@ Provide a React-based interface with:
 The initial interface does not require a complete
 interactive business management dashboard.
 
+### FR-16: Country-wide and Custom Export Collections
+
+- Requested-location exports support either an entire requested country or one requested city.
+- Country-wide exports include only completed or partial business-search jobs for the requested country and deduplicate canonical businesses.
+- Website-directory results are excluded from requested-location exports.
+- Employees can create, rename, describe, delete and export shared named lead groups.
+- A canonical business can belong to multiple lead groups without changing its identity.
+- Lead-group membership batches are bounded and cannot create orphan memberships.
+
 ### FR-15: Error Reporting
 
 - Display understandable errors to users.

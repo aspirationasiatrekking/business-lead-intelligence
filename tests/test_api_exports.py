@@ -84,7 +84,12 @@ def test_download_and_cleanup(api, file_format, media):
     with patch(f"{MODULE}.export_location", side_effect=fake_export):
         response = client.get(
             "/api/v1/exports",
-            params={"country_code": "np", "city": " Kathmandu ", "format": file_format},
+            params={
+                "country_code": "np",
+                "scope": "city",
+                "city": " Kathmandu ",
+                "format": file_format,
+            },
         )
     assert response.status_code == 200
     assert response.content == b"example file"
@@ -126,6 +131,39 @@ def test_export_limit_cleanup(api):
         response = client.get("/api/v1/exports?country_code=NP&city=Kathmandu")
     assert response.status_code == 422
     assert not paths[0].parent.exists()
+
+
+def test_country_export_and_count(api):
+    client, session = api
+    session.scalars.return_value.all.return_value = []
+    count = client.get("/api/v1/country-export-count?country_code=de")
+    assert count.status_code == 200
+    assert count.json() == {"country_code": "DE", "business_count": 0}
+
+    def fake_export(db, country, output_path, *, file_format):
+        path = Path(output_path)
+        path.write_bytes(b"country export")
+        return 0
+
+    with patch(f"{MODULE}.export_country", side_effect=fake_export):
+        response = client.get(
+            "/api/v1/exports",
+            params={"country_code": "de", "scope": "country", "format": "csv"},
+        )
+    assert response.status_code == 200
+    assert response.content == b"country export"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"country_code": "NP", "scope": "country", "city": "Kathmandu"},
+        {"country_code": "NP", "scope": "city"},
+    ],
+)
+def test_country_scope_validation(api, params):
+    client, _ = api
+    assert client.get("/api/v1/exports", params=params).status_code == 422
 
 
 def test_directory_list_counts_approved_sources(api, monkeypatch):
