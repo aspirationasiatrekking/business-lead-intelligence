@@ -5,6 +5,10 @@ from src.lead_intelligence.database.models.business import (
     BusinessSourceRecord,
     ContactSourceRecord,
 )
+from src.lead_intelligence.database.models.lead_group import (
+    LeadGroupMembershipRecord,
+    LeadGroupRecord,
+)
 from src.lead_intelligence.database.models.search import (
     ProcessingFailureRecord,
     SearchJobRecord,
@@ -23,4 +27,6 @@ __all__ = [
     "SearchResultRecord",
     "UserRecord",
     "UserSessionRecord",
+    "LeadGroupRecord",
+    "LeadGroupMembershipRecord",
 ]

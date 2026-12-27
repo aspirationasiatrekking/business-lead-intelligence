@@ -8,6 +8,7 @@ from sqlalchemy import distinct, func, select
 
 from src.lead_intelligence.api.job_schemas import ErrorResponse, SearchInput
 from src.lead_intelligence.api.jobs import SessionDep
+from src.lead_intelligence.database.exceptions import PersistenceValidationError
 from src.lead_intelligence.database.models import (
     SearchJobRecord,
     SearchQueryRecord,
@@ -17,7 +18,11 @@ from src.lead_intelligence.database.services.directory_export import (
     actual_locations_statement,
     export_filtered,
 )
-from src.lead_intelligence.database.services.location_export import export_location
+from src.lead_intelligence.database.services.location_export import (
+    country_business_count,
+    export_country,
+    export_location,
+)
 from src.lead_intelligence.models.directory_request import approved_directory_urls
 
 router = APIRouter(
@@ -42,6 +47,25 @@ class LocationPage(BaseModel):
     limit: int
     offset: int
     has_more: bool
+
+
+class CountryExportCount(BaseModel):
+    country_code: str
+    business_count: int
+
+
+@router.get("/country-export-count")
+def country_export_count(
+    session: SessionDep,
+    country_code: Annotated[str, Query(max_length=16)],
+) -> CountryExportCount:
+    request = SearchInput(
+        country_code=country_code, city="export", query="export"
+    ).to_domain()
+    return CountryExportCount(
+        country_code=request.country_code,
+        business_count=country_business_count(session, request.country_code),
+    )
 
 
 @router.get("/locations")
@@ -105,23 +129,40 @@ def locations(
 def download_export(
     session: SessionDep,
     country_code: Annotated[str, Query(max_length=16)],
-    city: Annotated[str, Query(max_length=400)],
+    city: Annotated[str | None, Query(max_length=400)] = None,
+    scope: Literal["country", "city"] = "city",
     file_format: Annotated[Literal["csv", "xlsx"], Query(alias="format")] = "xlsx",
 ) -> Response:
-    request = SearchInput(
-        country_code=country_code, city=city, query="export"
-    ).to_domain()
+    if scope == "country":
+        if city is not None:
+            raise PersistenceValidationError(
+                "City must be omitted for a country-wide export."
+            )
+        request = SearchInput(
+            country_code=country_code, city="export", query="export"
+        ).to_domain()
+        country = request.country_code
+    else:
+        if city is None:
+            raise PersistenceValidationError("City is required for a city export.")
+        request = SearchInput(
+            country_code=country_code, city=city, query="export"
+        ).to_domain()
+        country = request.country_code
     # Never use user-provided city text as a filesystem path or HTTP header.
-    filename = f"leads-{request.country_code}.{file_format}"
+    filename = f"leads-{country}.{file_format}"
     with TemporaryDirectory(prefix="bli-export-") as directory:
         path = Path(directory) / filename
-        export_location(
-            session,
-            request.country_code,
-            request.city,
-            str(path),
-            file_format=file_format,
-        )
+        if scope == "country":
+            export_country(session, country, str(path), file_format=file_format)
+        else:
+            export_location(
+                session,
+                country,
+                request.city,
+                str(path),
+                file_format=file_format,
+            )
         content = path.read_bytes()
     media_type = (
         "text/csv; charset=utf-8"

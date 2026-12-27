@@ -117,6 +117,12 @@ def test_openapi_exposes_routes(client):
         "/api/v1/directories/jobs",
         "/api/v1/filtered-exports",
         "/api/v1/actual-locations",
+        "/api/v1/country-export-count",
+        "/api/v1/lead-groups",
+        "/api/v1/lead-groups/{group_id}",
+        "/api/v1/lead-groups/{group_id}/members",
+        "/api/v1/lead-groups/{group_id}/export",
+        "/api/v1/businesses",
     }
 
 

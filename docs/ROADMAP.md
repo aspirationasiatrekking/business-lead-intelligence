@@ -458,8 +458,10 @@ are stored persistently without unnecessary duplication.
 - [ ] Retrieve search history
 - [ ] Retrieve available countries
 - [ ] Retrieve available cities
-- [ ] Download Excel export
-- [ ] Download CSV export
+- [x] Download Excel export
+- [x] Download CSV export
+- [x] Country-wide requested-location export
+- [x] Shared custom lead-group management and export
 
 Endpoint paths will be finalized during API design.
 

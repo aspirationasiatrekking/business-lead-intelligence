@@ -28,6 +28,7 @@ it('searches countries, loads stored cities and clears selection on country chan
   await waitFor(() => expect(country.disabled).toBe(false))
   await actor.type(country, 'Nep')
   await actor.click(await screen.findByRole('option', { name: 'Nepal (NP)' }))
+  await actor.selectOptions(screen.getByLabelText('Export scope'), 'city')
   await screen.findByRole('option', { name: 'Kathmandu (5 businesses)' })
   await actor.selectOptions(screen.getByLabelText('City'), 'Kathmandu')
   const download = screen.getByRole('button', { name: 'Download Excel' }) as HTMLButtonElement

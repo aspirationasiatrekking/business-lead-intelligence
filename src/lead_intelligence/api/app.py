@@ -20,6 +20,12 @@ from src.lead_intelligence.api.dependencies import build_runtime_engine
 from src.lead_intelligence.api.errors import register_error_handlers
 from src.lead_intelligence.api.exports import router as exports_router
 from src.lead_intelligence.api.jobs import router as jobs_router
+from src.lead_intelligence.api.lead_groups import (
+    business_router,
+)
+from src.lead_intelligence.api.lead_groups import (
+    router as lead_groups_router,
+)
 from src.lead_intelligence.api.production import (
     ProductionConfig,
     SecurityMiddleware,
@@ -115,6 +121,8 @@ def create_app(
     application.include_router(admin_router)
     application.include_router(jobs_router, dependencies=[Depends(require_user)])
     application.include_router(exports_router, dependencies=[Depends(require_user)])
+    application.include_router(lead_groups_router)
+    application.include_router(business_router)
     if production.enabled:
         mount_frontend(application, production.frontend_dir)
     return application
