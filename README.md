@@ -112,6 +112,26 @@ Run the current application:
 python main.py
 ```
 
+### Running the background worker
+
+The trusted worker reads database and provider settings from the root `.env`.
+On Windows PowerShell, run:
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+python .\scripts\run_worker.py --poll --contact-workers 5 --directory-workers 2
+```
+
+Individual website failures are recorded per business; unsafe destinations and
+oversized responses remain blocked. When a job fails but reaches a terminal
+status, polling continues to the next queued job. Pressing Ctrl+C marks an
+in-flight job failed with an interruption warning instead of replaying it;
+provider usage may be incomplete. Exhausting the shared Serper request budget
+stops polling so the remaining queue is not failed without requests. For an
+older worker that left a job in `running`, stop all workers and recover that
+job explicitly with `--recover-job <JOB_ID> --confirm-workers-stopped` before
+polling again.
+
 ## Running Tests
 
 The CLI prompts for ISO country code, city, query and 1–100 results. Outputs are written to a unique run directory under `output/` by default.

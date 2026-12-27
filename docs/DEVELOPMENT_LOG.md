@@ -194,3 +194,19 @@ Drafted directory-aware guarded worker, API, progress and filtered exports, plus
 frontend integration and verification cases. See `docs/DIRECTORY_INTEGRATION_RELEASE.md`
 for rollout instructions, limitations and pending gates. Directory submissions
 remain disabled by default. Production readiness has not been verified.
+
+## 27 December 2026 — Worker Error Recovery
+
+### Completed
+
+- Confirmed website fetch errors are isolated to the affected business; unsafe destinations and oversized responses remain blocked.
+- Updated the guarded worker to terminalize an interrupted active job without replaying it and continue polling after a job error only after that job reaches a terminal state.
+- Kept shared request-budget exhaustion as a worker-wide stop so the remaining queue is not failed without requests.
+- Recovered one legacy interrupted production job without replaying it, then executed one bounded queued job successfully. No job remained running; additional queued jobs were left untouched.
+
+### Verification
+
+- Full backend suite: 2,423 passed; 91% statement coverage.
+- `pip check`, Ruff lint and Ruff format checks passed.
+- One bounded production job completed with 27 results and 4 reported Serper credits; no unknown-credit responses.
+- GitHub Actions for this worker change: pending.
