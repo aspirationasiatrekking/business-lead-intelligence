@@ -31,6 +31,8 @@ A Python-based business lead intelligence platform designed to discover business
 - Excel export using OpenPyXL.
 - CSV export using Python's built-in CSV module.
 - Combined-filter Export All.
+- Authenticated country-batch searches with country-wide queries and per-country
+  progress tracking in the frontend.
 - Authenticated email campaign drafts with bounded CSV/XLSX imports,
   plain-text personalization previews, reusable templates, and workspace-wide
   suppressions. Outbound email sending is disabled.
@@ -115,6 +117,34 @@ Run the current application:
 ```bash
 python main.py
 ```
+
+### Running the authenticated web application
+
+The command above runs the interactive CLI. To use the frontend, first review
+and back up the target database, then apply its pending migrations from the
+repository root. This can apply all migrations not yet present in that
+database, not only the country-batch migration:
+
+```powershell
+python -m alembic upgrade head
+```
+
+Start the API in a repository-root terminal:
+
+```powershell
+python -m uvicorn src.lead_intelligence.api.app:app --host 127.0.0.1 --port 8000
+```
+
+Start the frontend in another terminal:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`, sign in, and go to **Extractor → Country Batch**.
+The batch page queues and monitors jobs; it does not start the worker. Start a
+separate worker using the command in the next section.
 
 ### Running the background worker
 

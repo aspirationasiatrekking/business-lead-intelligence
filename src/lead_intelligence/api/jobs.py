@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from src.lead_intelligence.api.auth import require_user
 from src.lead_intelligence.api.dependencies import get_session
 from src.lead_intelligence.api.job_schemas import (
+    BatchJobItem,
+    BatchJobResponse,
+    BatchSearchInput,
     DirectoryInput,
     DirectoryJobInput,
     ErrorResponse,
@@ -22,7 +25,10 @@ from src.lead_intelligence.api.job_schemas import (
     SearchInput,
 )
 from src.lead_intelligence.auth.service import Principal
-from src.lead_intelligence.database.exceptions import RecordNotFoundError
+from src.lead_intelligence.database.exceptions import (
+    PersistenceConflictError,
+    RecordNotFoundError,
+)
 from src.lead_intelligence.database.models import (
     ProcessingFailureRecord,
     SearchJobRecord,
@@ -39,6 +45,7 @@ from src.lead_intelligence.models.directory_diagnostics import (
     public_directory_diagnostics,
 )
 from src.lead_intelligence.models.directory_request import generic_directory_enabled
+from src.lead_intelligence.utils.country_utils import get_country_name
 
 router = APIRouter(
     prefix="/api/v1",
@@ -181,6 +188,52 @@ def submit_job(
             raise RecordNotFoundError("Search query not found.")
         response = job_response(job, parent, show_credits=principal.role == "admin")
     return response
+
+
+@router.post("/jobs/batch", status_code=202)
+def submit_batch_jobs(
+    body: BatchSearchInput,
+    session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> BatchJobResponse:
+    requests = body.to_domains()
+    items = []
+    with session.begin():
+        repository = SearchRepository(session)
+        for request in requests:
+            country_name = get_country_name(request.country_code)
+            try:
+                job = repository.submit(request)
+            except PersistenceConflictError:
+                items.append(
+                    BatchJobItem(
+                        country_code=request.country_code,
+                        country_name=country_name,
+                        outcome="skipped",
+                        message=(
+                            "An active or previous matching search was left unchanged."
+                        ),
+                    )
+                )
+                continue
+
+            job.created_by = principal.id
+            parent = session.get(SearchQueryRecord, job.query_id)
+            if parent is None:
+                raise RecordNotFoundError("Search query not found.")
+            items.append(
+                BatchJobItem(
+                    country_code=request.country_code,
+                    country_name=country_name,
+                    outcome="queued",
+                    job=job_response(
+                        job,
+                        parent,
+                        show_credits=principal.role == "admin",
+                    ),
+                )
+            )
+    return BatchJobResponse(items=items)
 
 
 def directory_enabled() -> bool:

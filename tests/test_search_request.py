@@ -91,8 +91,6 @@ def test_normalizes_city_and_query_whitespace():
 @pytest.mark.parametrize(
     "city",
     [
-        "",
-        " ",
         None,
         123,
         "a" * 101,
@@ -103,6 +101,15 @@ def test_normalizes_city_and_query_whitespace():
 def test_rejects_invalid_city(city):
     with pytest.raises((ValueError, TypeError)):
         create_request(city=city)
+
+
+@pytest.mark.parametrize("city", ["", " ", "   "])
+def test_allows_country_only_search(city):
+    request = create_request(country_code="DE", city=city, query="Outbound tours")
+
+    assert request.city == ""
+    assert request.search_query == "Outbound tours in Germany"
+    assert request.signature == ("DE", "", "outbound tours")
 
 
 @pytest.mark.parametrize(
@@ -167,6 +174,16 @@ def test_constructs_location_aware_query():
     )
 
     assert request.search_query == ("Travel agencies in London, United Kingdom")
+
+
+def test_constructs_country_only_query():
+    request = create_request(
+        country_code="GB",
+        city="",
+        query="Outbound trekking companies",
+    )
+
+    assert request.search_query == ("Outbound trekking companies in United Kingdom")
 
 
 def test_generates_provider_country_code():

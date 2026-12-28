@@ -148,6 +148,44 @@ Final documentation and .env.example review, staged secret scan, commit/push and
 - Commit on the feature branch.
 - Request approval before migration or deployment.
 
+## 28 December 2026
+
+### Objectives
+
+- Search the manager's supplied countries with one shared query.
+- Queue each country as a country-wide job and show status in the frontend.
+- Preserve existing city searches, exports, and duplicate protection.
+
+### Completed Work
+
+- Added country-only search normalization, signatures, and query generation.
+- Added Alembic revision `e14f7b26c9a1` to permit an empty requested city, with
+  a guarded downgrade that refuses to discard country-only history.
+- Added authenticated batch submission for up to 50 unique countries, matching
+  the single-search 100-result default/cap with per-country duplicate skipping.
+- Added the 46 supplied countries to the Extractor, a paid-search confirmation,
+  and a progress table that refreshes job statuses while they are active.
+- Kept CLI city input and city-only exports strict about blank cities.
+
+### Verification
+
+- Backend: 2,500 tests passed; 90% statement coverage.
+- Frontend: 39 tests passed; ESLint and TypeScript/Vite production build passed.
+- Ruff lint/format, `pip check`, and `git diff --check` passed.
+- Alembic head and migration upgrade/downgrade SQL checked offline. The
+  configured database advanced from `4a8c2d1e5f60` through `b7e6a9140c32` to
+  `e14f7b26c9a1`; `alembic current` confirmed the new head.
+- No paid provider requests were made.
+- One Starlette/httpx deprecation warning remains. `.env` was not opened or
+  changed.
+
+### Git Checkpoint
+
+- Branch: `main`
+- Base commit: `c0dfa39`
+- Country-batch changes are pending commit and push; CI and deployment have
+  not been run.
+
 ## Development Entry Template
 
 ### Date

@@ -136,6 +136,7 @@ def validate_search_signature(
     validate_text(
         city,
         field_name="Normalized search city",
+        allow_blank=True,
     )
 
     validate_text(

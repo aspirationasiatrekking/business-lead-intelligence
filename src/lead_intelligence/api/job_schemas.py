@@ -16,7 +16,7 @@ class SearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     country_code: str = Field(max_length=16)
-    city: str = Field(max_length=400)
+    city: str = Field(default="", max_length=100)
     query: str = Field(max_length=1000)
     max_results: int = Field(default=10, ge=1, le=100)
 
@@ -36,6 +36,34 @@ class SearchInput(BaseModel):
 
 class JobInput(SearchInput):
     refetch: bool = False
+
+
+class BatchSearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    country_codes: list[str] = Field(min_length=1, max_length=50)
+    query: str = Field(max_length=250)
+    max_results: int = Field(default=100, ge=1, le=100)
+
+    def to_domains(self) -> list[SearchRequest]:
+        requests = []
+        seen: set[str] = set()
+        try:
+            for country_code in self.country_codes:
+                request = SearchRequest(
+                    country_code=country_code,
+                    city="",
+                    query=self.query,
+                    max_results=self.max_results,
+                )
+                validate_search_signature(request)
+                if request.country_code in seen:
+                    raise ValueError("Duplicate country code")
+                seen.add(request.country_code)
+                requests.append(request)
+        except (TypeError, ValueError, PersistenceValidationError) as exc:
+            raise PersistenceValidationError("Invalid batch search request.") from exc
+        return requests
 
 
 class DirectoryInput(BaseModel):
@@ -108,6 +136,18 @@ class JobResponse(BaseModel):
     failure_count: int
     progress: JobProgress | None = None
     directory_diagnostics: DirectoryJobDiagnostics | None = None
+
+
+class BatchJobItem(BaseModel):
+    country_code: str
+    country_name: str
+    outcome: Literal["queued", "skipped"]
+    message: str | None = None
+    job: JobResponse | None = None
+
+
+class BatchJobResponse(BaseModel):
+    items: list[BatchJobItem]
 
 
 class SearchCheckResponse(BaseModel):

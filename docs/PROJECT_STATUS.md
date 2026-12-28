@@ -4,9 +4,12 @@ Last updated: 28 December 2026
 
 ## 1. Current position
 
-Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Current checkout: `fix/worker-error-recovery`. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
+Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Current checkout: `main` at `c0dfa39`, with verified country-batch changes pending commit and push. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
 
-The prior `feature/country-exports-lead-groups` work and the current checkout contain country-wide requested-location exports, shared lead groups, and the changes described below. Those uncommitted changes are not migrated or deployed.
+The current tree includes country-wide requested-location exports, shared lead
+groups, combined-filter exports, and draft-only email campaign preparation.
+The configured database is now at Alembic revision `e14f7b26c9a1`. Outbound
+email remains disabled; other environments were not checked.
 
 Commit `101d7ba` adds a built-in adapter for the exact public ECTAA full-members
 URL. A bounded live fetch parsed 33 unique associations with contact evidence,
@@ -15,31 +18,28 @@ and the full backend suite passes with repository-wide Ruff checks. Commits
 passed. Deployment is not independently confirmed; do not retry queued
 production jobs until the updated API and worker are available.
 
-The local worker update now terminalizes known invalid or unapproved directory
-requests with a safe diagnostic before network access, allowing polling to
-continue. The Adventure Travel URL is not registered: its public page exposes a
-search interface and indicates some member filters require login. No login or
-access restriction is bypassed. This update is not yet pushed or deployed.
+Commit `c0dfa39` adds terminal handling for known invalid or unapproved
+directory requests, allowing guarded polling to continue. It is pushed to
+`origin/main`; deployment is not independently confirmed. The Adventure Travel
+URL is not registered because some member filters require login. No login or
+access restriction is bypassed.
 
-Current uncommitted workspace changes also add combined-filter Export All and
-draft-only email campaign preparation. The campaign work includes bounded
-CSV/XLSX imports, personalized plain-text previews, reusable templates, a
-workspace-wide suppression list, import from existing canonical businesses,
-and a new Alembic revision. Its migration has only been compiled offline; it
-has not been applied to any database. Outbound email remains disabled, and
-these changes have not been committed or deployed.
+Current local country-batch work adds country-only business searches, a bounded
+batch submission API, a migration, and a frontend progress view for the
+46-country list supplied by the manager. The migration was applied to the
+configured database after verifying it was at `4a8c2d1e5f60`; the two pending
+revisions added campaign schema and country-only search support. No provider
+searches or paid requests have been run.
 
-Local verification on 27 December 2026:
+Local verification on 28 December 2026:
 
-- Backend: 2,475 passed; 90% statement coverage (8,088 statements, 834 missed).
-- Frontend: 37 tests passed; ESLint and TypeScript/Vite production build passed.
+- Backend: 2,500 passed; 90% statement coverage (8,325 statements, 859 missed).
+- Frontend: 39 tests passed; ESLint and TypeScript/Vite production build passed.
 - Ruff lint/format, `pip check`, and `git diff --check` passed.
-- Campaign migration graph has one head and offline SQL generation passed;
-  no database connection or migration execution was used. Outbound email
-  remains disabled.
-- Three test-environment/dependency warnings remain: an unrecognized pytest
-  asyncio option, an OpenTelemetry deprecation, and a Starlette/httpx
-  deprecation.
+- Alembic reports one head (`e14f7b26c9a1`); upgrade/downgrade SQL is covered
+  offline. `upgrade head` completed on the configured database.
+- One existing Starlette/httpx deprecation warning remains. No provider
+  searches were run and `.env` was not opened or changed.
 
 ## 2. Verified checkpoint
 
@@ -74,11 +74,13 @@ Initial Kathmandu/London/Denver runs returned and exported 10 businesses each (3
 
 ## 6. Next tasks
 
-1. Review the uncommitted combined-export and campaign-preparation changes.
-2. Commit, push and verify CI only when explicitly authorized; record the
-   resulting checkpoint.
-3. Phase 4: design PostgreSQL schema and identity constraints, select ORM/migrations, establish test database, implement transactional persistence and duplicate query handling, historical contact/website preservation, geographic caching and database exports.
-4. Continue phases 5–12 in ROADMAP.md; design auth before exposing protected operations. No premature concurrency or Playwright.
+1. Commit and push the verified country-batch changes, then check CI.
+2. Deploy the updated API/frontend and run the worker before use; other
+   environments must be migrated to `e14f7b26c9a1`.
+3. After deployment and once the worker is running,
+   verify a small, low-cap batch before submitting the full country list.
+4. Continue remaining tasks in ROADMAP.md. Do not introduce concurrent workers
+   or browser automation prematurely.
 
 ## 7. Continuation
 

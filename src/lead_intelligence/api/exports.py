@@ -210,7 +210,7 @@ def download_export(
         ).to_domain()
         country = request.country_code
     else:
-        if city is None:
+        if city is None or not city.strip():
             raise PersistenceValidationError("City is required for a city export.")
         request = SearchInput(
             country_code=country_code, city=city, query="export"

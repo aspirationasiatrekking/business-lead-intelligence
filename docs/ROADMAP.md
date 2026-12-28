@@ -1,7 +1,7 @@
 
 # Business Lead Intelligence — Master Development Roadmap
 
-Last updated: 26 November 2026
+Last updated: 28 December 2026
 
 ## Status Legend
 
@@ -452,6 +452,8 @@ are stored persistently without unnecessary duplication.
 ### 5.2 Planned API Operations
 
 - [ ] Submit discovery job
+- [x] Submit bounded batch of country-wide searches
+- [x] Accept country-only business searches
 - [ ] Check duplicate query
 - [ ] Retrieve job status
 - [ ] Retrieve job progress
@@ -545,6 +547,8 @@ requests with reliable progress and failure reporting.
 - [ ] Display job status
 - [ ] Display processing progress
 - [ ] Display partial failure information
+- [x] Submit the supplied country list as bounded country-only searches
+- [x] Show per-country batch job status and progress
 
 ### 7.4 Export Page
 

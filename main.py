@@ -37,6 +37,9 @@ def read_search_request() -> SearchRequest:
                 else SearchRequest.DEFAULT_MAX_RESULTS
             )
 
+            if not city.strip():
+                raise ValueError("City is required for a CLI search.")
+
             return SearchRequest(
                 country_code=country_code,
                 city=city,

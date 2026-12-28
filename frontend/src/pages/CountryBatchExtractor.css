@@ -1,0 +1,21 @@
+.batch-country-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: .25rem .75rem;
+  max-height: 22rem;
+  overflow: auto;
+  padding: .5rem;
+  border: 1px solid #c6d2dd;
+  border-radius: .5rem;
+}
+
+.batch-country-option {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .35rem;
+}
+
+.batch-country-option input {
+  width: auto;
+}

@@ -8,15 +8,19 @@ import { sessionKey } from '../auth/session'
 import SearchableSelect from '../components/SearchableSelect'
 import './Extractor.css'
 import DirectoryExtractor from './DirectoryExtractor'
+import CountryBatchExtractor from './CountryBatchExtractor'
 
 export default function Extractor({ user }: { user: User }) {
-  const [mode, setMode] = useState<'business' | 'directory'>('business')
+  const [mode, setMode] = useState<'business' | 'directory' | 'batch'>('business')
   return <>
     <div className="actions" role="group" aria-label="Extraction method">
       <button className="secondary" aria-pressed={mode === 'business'} onClick={() => setMode('business')}>Business Search</button>
+      <button className="secondary" aria-pressed={mode === 'batch'} onClick={() => setMode('batch')}>Country Batch</button>
       <button className="secondary" aria-pressed={mode === 'directory'} onClick={() => setMode('directory')}>Website Directory</button>
     </div>
-    {mode === 'business' ? <BusinessExtractor user={user} /> : <DirectoryExtractor user={user} />}
+    {mode === 'business' ? <BusinessExtractor user={user} />
+      : mode === 'batch' ? <CountryBatchExtractor user={user} />
+      : <DirectoryExtractor user={user} />}
   </>
 }
 
@@ -95,7 +99,7 @@ function BusinessExtractor({ user }: { user: User }) {
       {error && <p role="alert" className="error">{error}</p>}
       {pending && <section className="notice" aria-labelledby="duplicate-title">
         <h2 id="duplicate-title">{pending.check.active_job ? 'Search already running or queued' : 'Previous search found'}</h2>
-        <p>{pending.input.query} · {pending.input.city}, {pending.input.country_code}</p>
+        <p>{pending.input.query} · {pending.input.city ? `${pending.input.city}, ${pending.input.country_code}` : `Country-wide · ${pending.input.country_code}`}</p>
         <p>{pending.check.active_job ? 'An active job already exists. A second job cannot be queued.' : 'Existing leads remain available in exports. Re-fetching uses additional Serper requests.'}</p>
         {pending.check.latest_job && <Link className="text-link" to={`/jobs/${pending.check.latest_job.id}`}>View existing job</Link>}
         <div className="actions"><button className="secondary" disabled={busy} onClick={() => setPending(null)}>Back</button>{pending.check.refetch_allowed && !pending.check.active_job && <button className="primary" disabled={busy} onClick={() => void confirmRefetch()}>{busy ? 'Submitting…' : 'Confirm paid re-fetch'}</button>}</div>

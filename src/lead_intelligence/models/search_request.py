@@ -30,6 +30,7 @@ class SearchRequest:
             value=self.city,
             field_name="City",
             max_length=self.MAX_CITY_LENGTH,
+            allow_blank=True,
         )
 
         query = self._normalize_text(
@@ -69,6 +70,8 @@ class SearchRequest:
         value: str,
         field_name: str,
         max_length: int,
+        *,
+        allow_blank: bool = False,
     ) -> str:
         if not isinstance(value, str):
             raise TypeError(f"{field_name} must be a string")
@@ -78,7 +81,7 @@ class SearchRequest:
 
         normalized = " ".join(value.split())
 
-        if not normalized:
+        if not normalized and not allow_blank:
             raise ValueError(f"{field_name} cannot be empty")
 
         if len(normalized) > max_length:
@@ -100,7 +103,10 @@ class SearchRequest:
 
     @property
     def search_query(self) -> str:
-        return f"{self.query} in {self.city}, {self.country_name}"
+        location = (
+            f"{self.city}, {self.country_name}" if self.city else self.country_name
+        )
+        return f"{self.query} in {location}"
 
     @property
     def signature(self) -> tuple[str, str, str]:

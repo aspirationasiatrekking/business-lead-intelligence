@@ -70,6 +70,19 @@ def test_check_no_history(client, session):
     session.commit.assert_not_called()
 
 
+def test_check_accepts_country_only_search(client, session):
+    session.execute.return_value.first.return_value = None
+    response = client.post(
+        "/api/v1/searches/check",
+        json={"country_code": "DE", "query": "Outbound trekking companies"},
+    )
+    assert response.status_code == 200
+    params = (
+        session.execute.call_args.args[0].compile(dialect=postgresql.dialect()).params
+    )
+    assert "" in params.values()
+
+
 @pytest.mark.parametrize(
     "state", ["queued", "running", "completed", "partial", "failed", "cancelled"]
 )
@@ -104,6 +117,122 @@ def test_submit_commits_before_response(client, session, row, refetch):
     session.begin.return_value.__exit__.assert_called_once_with(None, None, None)
 
 
+def test_batch_submit_queues_country_only_jobs(client, session):
+    principal = client.app.dependency_overrides[require_user]()
+    now = datetime(2026, 12, 28, tzinfo=UTC)
+    queries = [
+        SearchQueryRecord(
+            id=uuid4(),
+            country_code=code,
+            city="",
+            city_normalized="",
+            query="Outbound trekking companies",
+            query_normalized="outbound trekking companies",
+        )
+        for code in ("AM", "AT")
+    ]
+    jobs = [
+        SearchJobRecord(
+            id=uuid4(),
+            query_id=query.id,
+            max_results=10,
+            status="queued",
+            created_at=now,
+            reported_credits=0,
+            unknown_credit_responses=0,
+        )
+        for query in queries
+    ]
+    session.get.side_effect = queries
+    with patch("src.lead_intelligence.api.jobs.SearchRepository") as repository:
+        repository.return_value.submit.side_effect = jobs
+        response = client.post(
+            "/api/v1/jobs/batch",
+            json={
+                "country_codes": ["AM", "AT"],
+                "query": "Outbound trekking companies",
+                "max_results": 10,
+            },
+        )
+
+    assert response.status_code == 202
+    body = response.json()
+    assert [item["outcome"] for item in body["items"]] == ["queued", "queued"]
+    assert [item["country_code"] for item in body["items"]] == ["AM", "AT"]
+    assert all(item["job"]["city"] == "" for item in body["items"])
+    assert all(job.created_by == principal.id for job in jobs)
+    assert [
+        call.args[0].signature for call in repository.return_value.submit.call_args_list
+    ] == [
+        ("AM", "", "outbound trekking companies"),
+        ("AT", "", "outbound trekking companies"),
+    ]
+    session.begin.return_value.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_batch_conflict_skips_country_without_aborting_later_jobs(client, session):
+    now = datetime(2026, 12, 28, tzinfo=UTC)
+    query = SearchQueryRecord(
+        id=uuid4(),
+        country_code="AT",
+        city="",
+        city_normalized="",
+        query="Outbound trekking companies",
+        query_normalized="outbound trekking companies",
+    )
+    job = SearchJobRecord(
+        id=uuid4(),
+        query_id=query.id,
+        max_results=10,
+        status="queued",
+        created_at=now,
+        reported_credits=0,
+        unknown_credit_responses=0,
+    )
+    session.get.return_value = query
+    with patch("src.lead_intelligence.api.jobs.SearchRepository") as repository:
+        repository.return_value.submit.side_effect = [
+            PersistenceConflictError("private conflict"),
+            job,
+        ]
+        response = client.post(
+            "/api/v1/jobs/batch",
+            json={
+                "country_codes": ["AM", "AT"],
+                "query": "Outbound trekking companies",
+            },
+        )
+
+    assert response.status_code == 202
+    body = response.json()
+    assert [item["outcome"] for item in body["items"]] == ["skipped", "queued"]
+    assert body["items"][0]["job"] is None
+    assert "private conflict" not in response.text
+    assert repository.return_value.submit.call_count == 2
+    assert repository.return_value.submit.call_args_list[1].args[0].max_results == 100
+    session.begin.return_value.__exit__.assert_called_once_with(None, None, None)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"country_codes": []},
+        {"country_codes": ["AM", "am"]},
+        {"country_codes": ["ZZ"]},
+        {"country_codes": ["AM"], "max_results": 101},
+        {"country_codes": ["AM"], "query": "x" * 251},
+    ],
+)
+def test_invalid_batch_request_does_not_open_transaction(client, session, payload):
+    response = client.post(
+        "/api/v1/jobs/batch",
+        json={"query": "Outbound trekking companies", **payload},
+    )
+
+    assert response.status_code == 422
+    session.begin.assert_not_called()
+
+
 def test_conflict_rolls_back(client, session):
     with patch("src.lead_intelligence.api.jobs.SearchRepository") as repo:
         repo.return_value.submit.side_effect = PersistenceConflictError("private")
@@ -119,7 +248,6 @@ def test_conflict_rolls_back(client, session):
     "overrides",
     [
         {"country_code": "ZZ"},
-        {"city": " "},
         {"query": "a\nprivate"},
         {"max_results": True},
         {"max_results": 101},

@@ -72,16 +72,12 @@ class SearchQueryRecord(
             name="country_code_format",
         ),
         CheckConstraint(
-            "length(btrim(city)) BETWEEN 1 AND 100",
+            "length(btrim(city)) BETWEEN 0 AND 100",
             name="city_length",
         ),
         CheckConstraint(
             "length(btrim(query)) BETWEEN 1 AND 250",
             name="query_length",
-        ),
-        CheckConstraint(
-            "length(btrim(city_normalized)) > 0",
-            name="nonempty_normalized_city",
         ),
         CheckConstraint(
             "length(btrim(query_normalized)) > 0",

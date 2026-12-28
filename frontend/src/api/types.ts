@@ -62,6 +62,14 @@ export type JobPage = { items: Job[]; limit: number; offset: number; has_more: b
 export type Country = { code: string; name: string }
 export type SearchInput = { country_code: string; city: string; query: string; max_results: number }
 export type SearchCheck = { exists: boolean; active_job: boolean; refetch_allowed: boolean; latest_job: Job | null }
+export type BatchJobItem = {
+  country_code: string
+  country_name: string
+  outcome: 'queued' | 'skipped'
+  message: string | null
+  job: Job | null
+}
+export type BatchJobResponse = { items: BatchJobItem[] }
 export type Location = { country_code: string; city: string; business_count: number }
 export type LocationPage = { items: Location[]; limit: number; offset: number; has_more: boolean }
 export type CountryExportCount = { country_code: string; business_count: number }

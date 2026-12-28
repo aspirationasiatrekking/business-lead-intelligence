@@ -34,6 +34,11 @@ it('retains the generic failure message for historical jobs', async () => {
   expect((await screen.findByRole('alert')).textContent).toContain('Review the job with your administrator')
 })
 
+it('labels country-only searches without an empty city', async () => {
+  show({ ...base, discovery_type: 'business_search', country_code: 'AM', city: '', query: 'Outbound trekking companies' })
+  expect(await screen.findByText(/Country-wide · AM/)).toBeTruthy()
+})
+
 it('shows discovery and incomplete enrichment independently for partial jobs', async () => {
   show({ ...base, status: 'partial', result_count: 100, failure_count: 0,
     directory_diagnostics: { total_discovered: 100, total_processed: 100, incomplete_contacts: 17, warning_count: 2, businesses_with_phone: 65 },
