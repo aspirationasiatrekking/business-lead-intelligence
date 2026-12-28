@@ -26,7 +26,7 @@ class RequestBudgetExceeded(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class RequestBudget:
     per_job: int = 30
-    per_day: int = 100
+    per_day: int = 1000
 
     def __post_init__(self) -> None:
         for value, upper in ((self.per_job, 1000), (self.per_day, 100000)):
