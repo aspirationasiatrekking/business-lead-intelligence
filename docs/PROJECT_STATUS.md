@@ -4,7 +4,7 @@ Last updated: 28 December 2026
 
 ## 1. Current position
 
-Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Current checkout: `main` at `d000e77`; country-batch changes are pushed and both GitHub workflows passed. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
+Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. The country-batch implementation is pushed to `main` in commit `d000e77`, and both GitHub workflows passed for that commit. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
 
 The current tree includes country-wide requested-location exports, shared lead
 groups, combined-filter exports, and draft-only email campaign preparation.
