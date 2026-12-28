@@ -15,6 +15,7 @@ from src.lead_intelligence.database.services.worker import (
     next_eligible_job_statement,
     run_worker,
 )
+from src.lead_intelligence.models.directory_request import UnapprovedDirectoryURL
 
 MODULE = "src.lead_intelligence.database.services.worker"
 
@@ -211,3 +212,39 @@ def test_claim_directory_job(claim):
         discovery_type="website_directory", directory_url=CATO_DIRECTORY
     )
     assert runner._claim(job_id) == DirectoryRequest(CATO_DIRECTORY, 3)
+
+
+def test_unapproved_directory_is_failed_before_network_and_does_not_retry():
+    factory = MagicMock()
+    session = factory.begin.return_value.__enter__.return_value
+    job = SimpleNamespace(
+        status="queued",
+        warnings=[],
+        stop_reason=None,
+        search_metrics=None,
+    )
+    job_id = uuid4()
+    runner = WorkerJobRunner(factory, pipeline=MagicMock())
+    with patch(f"{MODULE}.SearchRepository") as searches:
+        repo = searches.return_value
+        repo.get_job.return_value = job
+        repo.start.return_value = job
+        repo.finish.side_effect = lambda _job_id, status: setattr(job, "status", status)
+
+        with (
+            patch.object(
+                runner, "_claim", side_effect=UnapprovedDirectoryURL("not reviewed")
+            ),
+            patch.object(runner, "_run_directory") as run_directory,
+        ):
+            status = runner.run(job_id)
+
+    assert status == "failed"
+    assert job.status == "failed"
+    assert job.stop_reason == "directory_request_rejected"
+    assert job.search_metrics == {"directory_failure_code": "source_not_approved"}
+    repo.start.assert_called_once_with(job_id)
+    repo.add_failure.assert_called_once()
+    repo.finish.assert_called_once_with(job_id, "failed")
+    run_directory.assert_not_called()
+    session.flush.assert_called_once()

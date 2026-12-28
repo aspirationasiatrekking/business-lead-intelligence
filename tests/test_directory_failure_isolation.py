@@ -13,6 +13,7 @@ from src.lead_intelligence.database.services.request_budget import (
 from src.lead_intelligence.models.directory_request import (
     CATO_DIRECTORY,
     DirectoryRequest,
+    UnapprovedDirectoryURL,
 )
 from src.lead_intelligence.services import live_directory as live
 from src.lead_intelligence.utils.secure_transport import UnsafeDestinationError
@@ -86,6 +87,30 @@ def test_polling_continues_after_expected_directory_failure(generic):
         (first, failed_request),
         (second, good_request),
     ]
+
+
+def test_polling_continues_after_unapproved_directory_job():
+    runner = worker.GuardedJobRunner(MagicMock(), pipeline=MagicMock())
+    first, second = uuid4(), uuid4()
+    unsupported = UnapprovedDirectoryURL("not reviewed")
+    good_request = DirectoryRequest(CATO_DIRECTORY, 5)
+    with (
+        patch.object(worker, "exclusive_worker"),
+        patch.object(worker, "check_connection"),
+        patch.object(worker, "require_no_running_jobs"),
+        patch.object(runner, "next_job_id", side_effect=[first, second]),
+        patch.object(runner, "_claim", side_effect=[unsupported, good_request]),
+        patch.object(
+            runner, "_fail_unclaimed_directory", return_value="failed"
+        ) as fail,
+        patch.object(runner, "_run_directory", return_value="completed") as run,
+        patch.object(worker, "sleep", side_effect=[None, KeyboardInterrupt]),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        worker.run_guarded_worker(MagicMock(), runner, MagicMock())
+
+    fail.assert_called_once_with(first, "source_not_approved")
+    run.assert_called_once_with(second, good_request)
 
 
 def test_polling_continues_after_terminal_job_error(generic):

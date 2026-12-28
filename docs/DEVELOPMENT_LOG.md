@@ -264,4 +264,22 @@ remain disabled by default. Production readiness has not been verified.
 ### Git Checkpoint
 
 - Commit: `101d7ba` (`Add ECTAA directory adapter`)
-- Branch: `main`; not pushed or deployed. CI remains pending.
+- Follow-up documentation commit: `2d88fbc`
+- Both commits were pushed to `origin/main`; Business Lead Intelligence CI and Frontend/Container CI passed. Deployment was not independently confirmed.
+
+## 28 December 2026 — Directory Admission Failure Recovery
+
+### Findings and Changes
+
+- An unapproved directory URL raised during claim construction; the claim transaction rolled back, leaving the job queued and causing the poller to stop when settlement found no terminal job.
+- Added typed request-validation errors. Known invalid or unapproved directory jobs now receive a safe failure code and terminal `failed` status before any network request, and the guarded poller can continue to the next queued job.
+- Unexpected errors and invalid worker configuration remain fail-closed rather than being misclassified as bad individual jobs.
+- Did not add a dedicated Adventure Travel adapter: the public page returned a search interface and indicates some member filters require login. No access restriction was bypassed.
+- Did not inspect `.env`, contact the application database, or retry the reported production job.
+
+### Verification
+
+- Backend: 2,487 passed; 90% statement coverage (8,277 statements, 858 missed).
+- `pip check`, repository-wide Ruff lint and Ruff format checks passed.
+- Focused worker/admission regression tests: 67 passed.
+- One existing Starlette/httpx `TestClient` deprecation warning remains.

@@ -24,8 +24,15 @@ from src.lead_intelligence.database.services.directory_persistence import (
     save_directory_result,
 )
 from src.lead_intelligence.database.services.job_runner import DatabaseJobRunner
-from src.lead_intelligence.models.directory_diagnostics import directory_failure_code
-from src.lead_intelligence.models.directory_request import DirectoryRequest
+from src.lead_intelligence.models.directory_diagnostics import (
+    FAILURE_MESSAGES,
+    directory_failure_code,
+)
+from src.lead_intelligence.models.directory_request import (
+    DirectoryRequest,
+    DirectoryRequestError,
+)
+from src.lead_intelligence.models.processing_result import ProcessingFailure
 from src.lead_intelligence.models.search_request import SearchRequest
 from src.lead_intelligence.search.request_guard import guard_serper_requests
 from src.lead_intelligence.services.directory_pipeline import extract_directory
@@ -91,6 +98,29 @@ def next_eligible_job_statement():
 class WorkerJobRunner(DatabaseJobRunner):
     """Reuse the existing pipeline; restrict claims to active submitters."""
 
+    def _fail_unclaimed_directory(self, job_id: UUID, failure_code: str) -> str:
+        message = FAILURE_MESSAGES.get(failure_code)
+        if message is None:
+            raise ValueError("Unknown directory request failure code.")
+        with self.session_factory.begin() as session:
+            repo = SearchRepository(session)
+            job = repo.get_job(job_id, lock=True)
+            if job is None:
+                raise RecordNotFoundError("Search job not found.")
+            if job.status != "queued":
+                return job.status
+            job = repo.start(job_id)
+            repo.add_failure(
+                job_id,
+                ProcessingFailure(0, "directory", message),
+            )
+            job.stop_reason = "directory_request_rejected"
+            job.warnings = [message]
+            job.search_metrics = {"directory_failure_code": failure_code}
+            session.flush()
+            repo.finish(job_id, "failed")
+            return "failed"
+
     def _claim(self, job_id: UUID) -> SearchRequest | DirectoryRequest:
         with self.session_factory.begin() as session:
             repo = SearchRepository(session)
@@ -132,7 +162,16 @@ class WorkerJobRunner(DatabaseJobRunner):
             return save_directory_result(session, job_id, request, result)
 
     def run(self, job_id: UUID) -> str:
-        request = self._claim(job_id)
+        try:
+            request = self._claim(job_id)
+        except DirectoryRequestError as exc:
+            status = self._fail_unclaimed_directory(job_id, exc.failure_code)
+            print(
+                f"Directory job {job_id}: rejected before network access "
+                f"({exc.failure_code})",
+                flush=True,
+            )
+            return status
         if isinstance(request, DirectoryRequest):
             host = urlsplit(request.directory_url).hostname
             print(f"Directory job {job_id}: source_host={host}", flush=True)

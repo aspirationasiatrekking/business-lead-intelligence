@@ -9,6 +9,7 @@ from src.lead_intelligence.models.directory_request import (
     CONFIG_NAME,
     ECTAA_DIRECTORY,
     DirectoryRequest,
+    UnapprovedDirectoryURL,
     approved_directory_urls,
     html_directory_registry,
 )
@@ -24,6 +25,14 @@ def test_default_contains_built_in_directories_only(monkeypatch):
     assert DirectoryRequest(ECTAA_DIRECTORY).directory_url == ECTAA_DIRECTORY
     with pytest.raises(ValueError, match="Unsupported"):
         DirectoryRequest(SOURCE)
+
+
+def test_unknown_directory_is_typed_as_unapproved(monkeypatch):
+    monkeypatch.delenv("BLI_GENERIC_DIRECTORIES", raising=False)
+    monkeypatch.delenv(CONFIG_NAME, raising=False)
+
+    with pytest.raises(UnapprovedDirectoryURL):
+        DirectoryRequest("https://membership.adventuretravel.biz/directory")
 
 
 def test_configured_directory_exact_match(monkeypatch):

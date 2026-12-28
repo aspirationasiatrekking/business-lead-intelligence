@@ -10,9 +10,16 @@ The prior `feature/country-exports-lead-groups` work and the current checkout co
 
 Commit `101d7ba` adds a built-in adapter for the exact public ECTAA full-members
 URL. A bounded live fetch parsed 33 unique associations with contact evidence,
-and the full backend suite passes with repository-wide Ruff checks. The commit
-has not been pushed or deployed; do not retry queued production jobs until the
-updated API and worker are deployed.
+and the full backend suite passes with repository-wide Ruff checks. Commits
+`101d7ba` and `2d88fbc` are pushed to `origin/main`, and both GitHub workflows
+passed. Deployment is not independently confirmed; do not retry queued
+production jobs until the updated API and worker are available.
+
+The local worker update now terminalizes known invalid or unapproved directory
+requests with a safe diagnostic before network access, allowing polling to
+continue. The Adventure Travel URL is not registered: its public page exposes a
+search interface and indicates some member filters require login. No login or
+access restriction is bypassed. This update is not yet pushed or deployed.
 
 Current uncommitted workspace changes also add combined-filter Export All and
 draft-only email campaign preparation. The campaign work includes bounded

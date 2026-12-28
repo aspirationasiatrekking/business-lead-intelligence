@@ -59,15 +59,16 @@ def test_unknown_error_never_reaches_public_output(message):
     )
 
 
-def test_failed_job_only_exposes_fixed_code_and_message():
+@pytest.mark.parametrize("code", ["access_denied", "source_not_approved"])
+def test_failed_job_only_exposes_fixed_code_and_message(code):
     data = public_directory_diagnostics(
-        {"directory_failure_code": "access_denied", "private": "token"},
+        {"directory_failure_code": code, "private": "token"},
         ["secret exception"],
         "failed",
     )
     assert data == {
-        "failure_code": "access_denied",
-        "failure_message": FAILURE_MESSAGES["access_denied"],
+        "failure_code": code,
+        "failure_message": FAILURE_MESSAGES[code],
     }
 
 

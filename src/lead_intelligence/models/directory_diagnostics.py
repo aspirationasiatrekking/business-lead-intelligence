@@ -6,6 +6,13 @@ Raw exception text and arbitrary job metadata must not cross the API boundary.
 import re
 
 FAILURE_MESSAGES = {
+    "invalid_request": (
+        "The directory request is invalid. Check the URL and result limit."
+    ),
+    "source_not_approved": (
+        "This directory URL is not approved by the worker. Ask an administrator "
+        "to review and configure the source."
+    ),
     "access_denied": (
         "The source website denied access. Try another permitted directory."
     ),

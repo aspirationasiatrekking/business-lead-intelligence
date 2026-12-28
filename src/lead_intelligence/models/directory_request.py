@@ -22,6 +22,18 @@ _SELECTOR = re.compile(
 )
 
 
+class DirectoryRequestError(ValueError):
+    """Permanent validation failure for one submitted directory job."""
+
+    failure_code = "invalid_request"
+
+
+class UnapprovedDirectoryURL(DirectoryRequestError):
+    """The worker has no reviewed adapter or configuration for the URL."""
+
+    failure_code = "source_not_approved"
+
+
 def validate_html_directory_url(url: str) -> str:
     """Strict URL syntax only; the secure transport independently checks DNS."""
     if not isinstance(url, str) or not 9 <= len(url) <= 2048:
@@ -158,14 +170,19 @@ class DirectoryRequest:
 
     def __post_init__(self) -> None:
         if not isinstance(self.directory_url, str):
-            raise ValueError("Directory URL must be a string")
+            raise DirectoryRequestError("Directory URL must be a string")
         url = self.directory_url.strip()
         if url == CATO_DIRECTORY + "/":
             url = CATO_DIRECTORY
         if url not in approved_directory_urls():
             if not generic_directory_enabled():
-                raise ValueError("Unsupported directory URL; operator review required")
-            validate_public_directory_url(url)
+                raise UnapprovedDirectoryURL(
+                    "Unsupported directory URL; operator review required"
+                )
+            try:
+                validate_public_directory_url(url)
+            except ValueError as exc:
+                raise DirectoryRequestError("Invalid directory URL") from exc
         if type(self.max_results) is not int or not 1 <= self.max_results <= 100:
-            raise ValueError("Max results must be between 1 and 100")
+            raise DirectoryRequestError("Max results must be between 1 and 100")
         object.__setattr__(self, "directory_url", url)
