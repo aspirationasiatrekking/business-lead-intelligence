@@ -4,7 +4,7 @@ Last updated: 28 December 2026
 
 ## 1. Current position
 
-Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Current checkout: `main` at `c0dfa39`, with verified country-batch changes pending commit and push. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
+Internal company project for Aspiration Asia Trekking; approximately 3–4 employees initially. Repository: https://github.com/aspirationasiatrekking/business-lead-intelligence. Current checkout: `main` at `d000e77`; country-batch changes are pushed and both GitHub workflows passed. Prior phase checkpoints and open production-readiness gaps remain as recorded below. Not production-ready.
 
 The current tree includes country-wide requested-location exports, shared lead
 groups, combined-filter exports, and draft-only email campaign preparation.
@@ -24,12 +24,12 @@ directory requests, allowing guarded polling to continue. It is pushed to
 URL is not registered because some member filters require login. No login or
 access restriction is bypassed.
 
-Current local country-batch work adds country-only business searches, a bounded
-batch submission API, a migration, and a frontend progress view for the
-46-country list supplied by the manager. The migration was applied to the
-configured database after verifying it was at `4a8c2d1e5f60`; the two pending
-revisions added campaign schema and country-only search support. No provider
-searches or paid requests have been run.
+Commit `d000e77` adds country-only business searches, a bounded batch
+submission API, a migration, and a frontend progress view for the 46-country
+list supplied by the manager. The migration was applied to the configured
+database after verifying it was at `4a8c2d1e5f60`; the two pending revisions
+added campaign schema and country-only search support. No provider searches or
+paid requests have been run.
 
 Local verification on 28 December 2026:
 
@@ -74,10 +74,9 @@ Initial Kathmandu/London/Denver runs returned and exported 10 businesses each (3
 
 ## 6. Next tasks
 
-1. Commit and push the verified country-batch changes, then check CI.
-2. Deploy the updated API/frontend and run the worker before use; other
+1. Deploy the updated API/frontend and run the worker before use; other
    environments must be migrated to `e14f7b26c9a1`.
-3. After deployment and once the worker is running,
+2. After deployment and once the worker is running,
    verify a small, low-cap batch before submitting the full country list.
 4. Continue remaining tasks in ROADMAP.md. Do not introduce concurrent workers
    or browser automation prematurely.

@@ -182,9 +182,8 @@ Final documentation and .env.example review, staged secret scan, commit/push and
 ### Git Checkpoint
 
 - Branch: `main`
-- Base commit: `c0dfa39`
-- Country-batch changes are pending commit and push; CI and deployment have
-  not been run.
+- Commit: `d000e77` (pushed to `origin/main`)
+- Both GitHub workflows passed for `d000e77`; deployment has not been verified.
 
 ## Development Entry Template
 
