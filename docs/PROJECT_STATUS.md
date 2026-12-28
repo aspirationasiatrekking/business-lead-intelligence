@@ -8,11 +8,11 @@ Internal company project for Aspiration Asia Trekking; approximately 3–4 emplo
 
 The prior `feature/country-exports-lead-groups` work and the current checkout contain country-wide requested-location exports, shared lead groups, and the changes described below. Those uncommitted changes are not migrated or deployed.
 
-The uncommitted ECTAA directory fix adds a built-in adapter for the exact public
-full-members URL. A bounded live fetch parsed 33 unique associations with
-contact evidence, and the full backend suite passes with repository-wide Ruff
-checks. This work has not been committed, pushed, or deployed. Do not retry
-queued production jobs until the updated API and worker are deployed.
+Commit `101d7ba` adds a built-in adapter for the exact public ECTAA full-members
+URL. A bounded live fetch parsed 33 unique associations with contact evidence,
+and the full backend suite passes with repository-wide Ruff checks. The commit
+has not been pushed or deployed; do not retry queued production jobs until the
+updated API and worker are deployed.
 
 Current uncommitted workspace changes also add combined-filter Export All and
 draft-only email campaign preparation. The campaign work includes bounded

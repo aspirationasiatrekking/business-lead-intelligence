@@ -260,3 +260,8 @@ remain disabled by default. Production readiness has not been verified.
 - One existing Starlette/httpx `TestClient` deprecation warning remains.
 - Two bounded live GETs through the existing secure transport found 33 unique association names and 33 contact-bearing candidates, with no country/contact text in names.
 - No production database was contacted and no queued worker job was retried.
+
+### Git Checkpoint
+
+- Commit: `101d7ba` (`Add ECTAA directory adapter`)
+- Branch: `main`; not pushed or deployed. CI remains pending.
