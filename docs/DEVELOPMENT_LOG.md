@@ -243,3 +243,20 @@ remain disabled by default. Production readiness has not been verified.
 - `pip check`, Ruff lint, Ruff format check, Alembic single-head/offline SQL checks, and `git diff --check` passed.
 - Three non-failing warnings remain: an unrecognized pytest asyncio configuration option, an OpenTelemetry deprecation, and a Starlette/httpx deprecation.
 - No production database was contacted. No commit, push, deployment, or email sending was performed.
+
+## 28 December 2026 — ECTAA Directory Parser
+
+### Findings and Changes
+
+- ECTAA was missing from the built-in adapter allowlist. `DirectoryRequest` rejects unsupported URLs before the worker claim transaction commits, matching the reported `ValueError` and queued status.
+- Added ECTAA as a built-in exact-URL adapter, preserving the existing admission policy for arbitrary directories and avoiding a global generic-directory opt-in.
+- Reworked parsing around named `<strong>` member markers and document order because malformed nested paragraph markup caused country headings and later contact text to be folded into names.
+- Added malformed-markup regression coverage for split member names and separate emails, phones and websites.
+
+### Verification
+
+- Full backend suite: 2,484 passed; 90% statement coverage (8,245 statements, 855 missed).
+- `pip check`, repository-wide Ruff lint, and Ruff format checks passed.
+- One existing Starlette/httpx `TestClient` deprecation warning remains.
+- Two bounded live GETs through the existing secure transport found 33 unique association names and 33 contact-bearing candidates, with no country/contact text in names.
+- No production database was contacted and no queued worker job was retried.

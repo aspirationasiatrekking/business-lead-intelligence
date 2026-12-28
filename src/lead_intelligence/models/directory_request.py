@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 CATO_DIRECTORY = "https://www.cato.travel/our-members"
+ECTAA_DIRECTORY = "https://www.ectaa.org/en/full-members"
 CONFIG_NAME = "BLI_HTML_DIRECTORIES"
 MAX_HTML_DIRECTORIES = 20
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
@@ -59,8 +60,8 @@ def html_directory_registry() -> dict[str, str]:
         raise ValueError("Invalid directory registry")
     for url, selector in registry.items():
         validate_html_directory_url(url)
-        if url.rstrip("/") == CATO_DIRECTORY:
-            raise ValueError("CATO adapter cannot be overridden")
+        if url.rstrip("/") in {CATO_DIRECTORY, ECTAA_DIRECTORY}:
+            raise ValueError("Built-in directory adapters cannot be overridden")
         if (
             not isinstance(selector, str)
             or len(selector) > 200
@@ -147,7 +148,7 @@ def validate_public_directory_url(url: str) -> str:
 
 
 def approved_directory_urls() -> tuple[str, ...]:
-    return (CATO_DIRECTORY, *sorted(html_directory_registry()))
+    return (CATO_DIRECTORY, ECTAA_DIRECTORY, *sorted(html_directory_registry()))
 
 
 @dataclass(frozen=True, slots=True)

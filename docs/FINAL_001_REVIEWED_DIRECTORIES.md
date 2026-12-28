@@ -4,13 +4,15 @@ Baseline: e2e9be5902280035db8d3e7ef2bd0ae3f6a126e2.
 
 ## Behavior
 
-The CATO adapter and its fixed POST endpoint are unchanged. The API and worker
-can also use an operator-reviewed static HTML page. Configuration is shared
-through `BLI_HTML_DIRECTORIES` (JSON object, at most 20 exact HTTPS URLs mapped
-to simple member-anchor CSS selectors). The API reads its process environment;
-the worker reads the root `.env` unless overridden by its process environment.
-Default `{}` means CATO only. The existing `BLI_DIRECTORY_ENABLED` admission
-flag remains.
+The CATO adapter and its fixed POST endpoint are unchanged. ECTAA's exact
+`https://www.ectaa.org/en/full-members` URL has a dedicated parser for its
+named association and contact blocks. Other static HTML sources require
+operator review and configuration through `BLI_HTML_DIRECTORIES` (JSON object,
+at most 20 exact HTTPS URLs mapped to simple member-anchor CSS selectors). The
+API reads its process environment; the worker reads the root `.env` unless
+overridden by its process environment. Default `{}` disables custom HTML
+sources; the built-in CATO and ECTAA adapters remain available. The existing
+`BLI_DIRECTORY_ENABLED` admission flag remains.
 No new database migrations or dependencies are needed.
 
 Example for automated verification only (reserved example domain, not live):
@@ -58,11 +60,12 @@ policy is changed. This does not repair incorrect historical geography.
 
 ## Verification status
 
-The pure registry and contact ranking tests passed locally in the authoring
-environment. Mocked HTML and existing CATO tests could not collect because
-required dependencies were absent. Full Ruff, regression, frontend, database
-and live second-source tests are required before deployment. Test configuration
-must be removed after the synthetic checks. Since pushing to main triggers
-Render redeployment, do not push until all local checks pass and production
-rollout is coordinated. Keep CATO as the only live source until a second real
-source has been reviewed and tested in development.
+The ECTAA parser and registry tests pass locally, including malformed paragraph
+markup, split association names and contact separation. A bounded live GET
+through the secure transport returned 33 unique named associations with
+contact evidence. This verifies extraction against the current public listing;
+it does not verify production worker configuration, database persistence or
+deployment. The full backend suite, dependency check and Ruff checks pass
+locally; repository CI and rollout coordination remain required before release.
+Since pushing to main triggers Render redeployment, coordinate production
+rollout before pushing.

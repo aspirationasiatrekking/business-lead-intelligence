@@ -11,6 +11,7 @@ from src.lead_intelligence.api.auth import require_user
 from src.lead_intelligence.api.dependencies import get_session
 from src.lead_intelligence.auth.service import Principal
 from src.lead_intelligence.database.exceptions import PersistenceValidationError
+from src.lead_intelligence.models.directory_request import ECTAA_DIRECTORY
 
 MODULE = "src.lead_intelligence.api.exports"
 
@@ -176,6 +177,7 @@ def test_directory_list_counts_approved_sources(api, monkeypatch):
     assert response.status_code == 200
     assert response.json() == [
         {"directory_url": cato, "business_count": 5},
+        {"directory_url": ECTAA_DIRECTORY, "business_count": 0},
         {"directory_url": other, "business_count": 0},
     ]
     statement = session.execute.call_args.args[0]

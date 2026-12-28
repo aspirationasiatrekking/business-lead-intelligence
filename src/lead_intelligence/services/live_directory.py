@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from src.lead_intelligence.models.directory_request import (
     CATO_DIRECTORY,
+    ECTAA_DIRECTORY,
     DirectoryRequest,
     html_directory_registry,
 )
@@ -24,6 +25,7 @@ from src.lead_intelligence.services.directory_discovery import (
     MAX_HTML_BYTES,
     discover_candidates,
 )
+from src.lead_intelligence.services.ectaa_directory import parse_ectaa_members
 from src.lead_intelligence.services.generic_directory import (
     DirectoryChallengeError,
     GenericDiscoveryStats,
@@ -176,6 +178,8 @@ def discover_live_directory(source_url: str, *, limit: int = 100) -> WildApricot
 
 
 def _discover_request(request: DirectoryRequest, deadline: float) -> WildApricotPreview:
+    if request.directory_url == ECTAA_DIRECTORY:
+        return _discover_ectaa(request, deadline)
     if request.directory_url != CATO_DIRECTORY:
         return _discover_html(request, deadline)
     with create_secure_client() as client:
@@ -203,6 +207,32 @@ def _discover_request(request: DirectoryRequest, deadline: float) -> WildApricot
             "Incomplete directory listing; pagination is unsupported"
         )
     return result
+
+
+def _discover_ectaa(request: DirectoryRequest, deadline: float) -> WildApricotPreview:
+    with create_secure_client() as client:
+        with client.stream(
+            "GET",
+            request.directory_url,
+            headers={
+                "Accept": "text/html, application/xhtml+xml",
+                "Accept-Encoding": "gzip, identity",
+            },
+            follow_redirects=False,
+        ) as response:
+            html = _read_listing(response, deadline, html=True)
+    try:
+        candidates = parse_ectaa_members(html, request.directory_url)
+    except ValueError as exc:
+        raise DirectoryResponseError("Invalid ECTAA member listing") from exc
+    check_download_deadline(deadline)
+    if not candidates:
+        raise DirectoryResponseError("ECTAA member layout yielded no associations")
+    return WildApricotPreview(
+        len(candidates),
+        len(candidates),
+        candidates[: request.max_results],
+    )
 
 
 def _discover_html(request: DirectoryRequest, deadline: float) -> WildApricotPreview:

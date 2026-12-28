@@ -7,6 +7,7 @@ import pytest
 from src.lead_intelligence.models.directory_request import (
     CATO_DIRECTORY,
     CONFIG_NAME,
+    ECTAA_DIRECTORY,
     DirectoryRequest,
     approved_directory_urls,
     html_directory_registry,
@@ -16,17 +17,18 @@ from src.lead_intelligence.services.contact_relevance import prioritize_website_
 SOURCE = "https://association.example.org/members"
 
 
-def test_default_is_cato_only(monkeypatch):
+def test_default_contains_built_in_directories_only(monkeypatch):
     monkeypatch.delenv(CONFIG_NAME, raising=False)
-    assert approved_directory_urls() == (CATO_DIRECTORY,)
+    assert approved_directory_urls() == (CATO_DIRECTORY, ECTAA_DIRECTORY)
     assert DirectoryRequest(CATO_DIRECTORY + "/").directory_url == CATO_DIRECTORY
+    assert DirectoryRequest(ECTAA_DIRECTORY).directory_url == ECTAA_DIRECTORY
     with pytest.raises(ValueError, match="Unsupported"):
         DirectoryRequest(SOURCE)
 
 
 def test_configured_directory_exact_match(monkeypatch):
     monkeypatch.setenv(CONFIG_NAME, json.dumps({SOURCE: "div.members a.member"}))
-    assert approved_directory_urls() == (CATO_DIRECTORY, SOURCE)
+    assert approved_directory_urls() == (CATO_DIRECTORY, ECTAA_DIRECTORY, SOURCE)
     assert DirectoryRequest(SOURCE, 5).directory_url == SOURCE
     for url in (SOURCE + "/", SOURCE + "?x=1", SOURCE + "#fragment"):
         with pytest.raises(ValueError):
@@ -52,6 +54,8 @@ def test_configured_directory_exact_match(monkeypatch):
         "https://association.example.org/\nmembers",
         CATO_DIRECTORY,
         CATO_DIRECTORY + "/",
+        ECTAA_DIRECTORY,
+        ECTAA_DIRECTORY + "/",
     ],
 )
 def test_invalid_operator_urls_fail_closed(monkeypatch, url):
