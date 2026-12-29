@@ -450,3 +450,95 @@ def test_smtp_sender_sends_individual_messages_and_isolates_failures():
     sent_tos = [call.args[0]["To"] for call in fake_client.send_message.call_args_list]
     assert sent_tos == ["owner@biz1.example", "bad@biz2.example"]
     fake_client.quit.assert_called_once()
+
+
+def test_brevo_sender_sends_over_https_and_maps_errors():
+    import json
+
+    import httpx
+
+    from src.lead_intelligence.email_campaigns.sender import (
+        BrevoEmailSender,
+        OutboundEmail,
+        SmtpConfig,
+        create_email_sender,
+    )
+
+    config = SmtpConfig(
+        enabled=True,
+        brevo_api_key="xkeysib-test-key",
+        host="smtp.gmail.com",
+        send_delay_seconds=0.0,
+    )
+    assert config.active_provider == "brevo"
+    assert isinstance(create_email_sender(config), BrevoEmailSender)
+
+    seen_requests: list[httpx.Request] = []
+    responses = iter(
+        [
+            httpx.Response(201, json={"messageId": "<brevo-1@example.com>"}),
+            httpx.Response(401, json={"message": "unauthorized"}),
+            httpx.Response(429, json={"message": "rate limit"}),
+            httpx.Response(400, json={"message": "bad sender"}),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return next(responses)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        results = BrevoEmailSender(config, client=client).send_batch(
+            [
+                OutboundEmail(
+                    sender_email="sales@company.example",
+                    sender_name="Aspiration Asia",
+                    reply_to_email="info@company.example",
+                    recipient_email=f"biz{i}@example.com",
+                    subject="Hello\r\nInjected: bad",
+                    body_text="Hi there",
+                )
+                for i in range(4)
+            ]
+        )
+    finally:
+        client.close()
+
+    assert results == [
+        (True, "<brevo-1@example.com>", None),
+        (False, None, "brevo_auth_failed"),
+        (False, None, "brevo_rate_limited"),
+        (False, None, "brevo_invalid_request"),
+    ]
+    assert str(seen_requests[0].url) == "https://api.brevo.com/v3/smtp/email"
+    assert seen_requests[0].headers["api-key"] == "xkeysib-test-key"
+    body = json.loads(seen_requests[0].content)
+    assert body["sender"] == {
+        "email": "sales@company.example",
+        "name": "Aspiration Asia",
+    }
+    assert body["to"] == [{"email": "biz0@example.com"}]
+    assert body["replyTo"] == {"email": "info@company.example"}
+    assert "\r" not in body["subject"] and "\n" not in body["subject"]
+
+
+def test_retry_failed_recipients_resets_status_and_updates_campaign():
+    session = Mock()
+    campaign = Mock(
+        id=uuid4(),
+        status="failed",
+        lawful_basis_confirmed=True,
+        subject_template="Hello",
+        body_text_template="Body",
+    )
+    session.scalar.return_value = campaign
+    session.execute.return_value = Mock(rowcount=2)
+
+    reset_count = EmailCampaignService(session).retry_failed_recipients(
+        campaign.id, uuid4()
+    )
+
+    assert reset_count == 2
+    assert campaign.status == "ready"
+    session.flush.assert_called_once()

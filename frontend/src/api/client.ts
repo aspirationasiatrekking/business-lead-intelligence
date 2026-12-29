@@ -132,11 +132,41 @@ export type EmailCampaign = {
 
 export type EmailCampaignConfig = {
   sending_enabled: boolean
+  provider?: 'brevo' | 'smtp' | null
   default_sender_email: string | null
   default_sender_name: string | null
   allowed_senders: string[]
   max_batch_size: number
   placeholders: string[]
+}
+
+export type RetryFailedResult = {
+  reset_count: number
+}
+
+export async function campaignApi<T>(path: string, options: Options = {}): Promise<T> {
+  const method = options.method ?? 'GET'
+  const headers = new Headers({ Accept: 'application/json' })
+  if (method !== 'GET') headers.set('X-BLI-CSRF', '1')
+  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+  const response = await fetch(path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    signal: options.signal,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+  if (!response.ok) {
+    const result: unknown = await response.json().catch(() => null)
+    const detail = result && typeof result === 'object' && 'detail' in result && typeof result.detail === 'string'
+      ? result.detail : undefined
+    if (detail) throw new Error(detail)
+    throw new ApiError(response.status)
+  }
+  if (response.status === 204) return undefined as T
+  return await response.json() as T
 }
 
 export type CampaignImportResult = {

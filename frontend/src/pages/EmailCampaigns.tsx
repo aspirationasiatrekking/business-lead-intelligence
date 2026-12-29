@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   api,
+  campaignApi,
   errorMessage,
   uploadCampaignImport,
 } from '../api/client'
@@ -13,6 +14,7 @@ import type {
   EmailCampaign,
   EmailCampaignConfig,
   ManualRecipientResult,
+  RetryFailedResult,
   TestSendResult,
 } from '../api/client'
 
@@ -75,6 +77,11 @@ export default function EmailCampaigns() {
   })
 
   const sendingEnabled = config.data?.sending_enabled ?? false
+  const providerLabel = config.data?.provider === 'brevo'
+    ? 'Brevo HTTPS API'
+    : config.data?.provider === 'smtp'
+      ? 'SMTP'
+      : 'Draft Mode'
   const placeholders = config.data?.placeholders?.length ? config.data.placeholders : DEFAULT_PLACEHOLDERS
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -128,12 +135,12 @@ export default function EmailCampaigns() {
           </h2>
           <p className="muted small">
             {sendingEnabled
-              ? `SMTP delivery is active (up to ${config.data?.max_batch_size ?? 250} emails per send batch). Each business receives its own separate email.`
-              : 'Configure BLI_EMAIL_SENDING_ENABLED=1 and SMTP_HOST/SMTP_USERNAME/SMTP_PASSWORD in the backend environment to send campaigns.'}
+              ? `${providerLabel} delivery is active (up to ${config.data?.max_batch_size ?? 250} emails per send batch). Each business receives its own separate email.`
+              : 'Set BLI_EMAIL_SENDING_ENABLED=1 and BREVO_API_KEY (recommended for Render Free) or SMTP_HOST/SMTP_USERNAME/SMTP_PASSWORD to send campaigns.'}
           </p>
         </div>
         <span className={sendingEnabled ? 'badge-enabled' : 'badge-disabled'}>
-          {sendingEnabled ? 'SMTP Ready' : 'Draft Mode'}
+          {sendingEnabled ? `${providerLabel} Ready` : 'Draft Mode'}
         </span>
       </div>
     </section>
@@ -512,13 +519,28 @@ function CampaignWorkspace({
     if (!target) return
     setBusy(true); onError('')
     try {
-      const result = await api<TestSendResult>(`/api/v1/email-campaigns/${campaignId}/test-send`, {
+      const result = await campaignApi<TestSendResult>(`/api/v1/email-campaigns/${campaignId}/test-send`, {
         method: 'POST',
         body: { recipient_email: target },
       })
       await onUpdated(`Test email sent to ${result.recipient_email}.`)
     } catch (reason) {
-      onError(errorMessage(reason))
+      onError(reason instanceof Error ? reason.message : errorMessage(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function retryFailed() {
+    setBusy(true); onError('')
+    try {
+      const result = await campaignApi<RetryFailedResult>(`/api/v1/email-campaigns/${campaignId}/retry-failed`, {
+        method: 'POST',
+      })
+      await refreshCampaign()
+      await onUpdated(`Moved ${result.reset_count} failed recipient(s) back to pending.`)
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : errorMessage(reason))
     } finally {
       setBusy(false)
     }
@@ -528,7 +550,7 @@ function CampaignWorkspace({
     if (!window.confirm(`Send individual personalized emails to ${pendingCount} pending recipient(s)?`)) return
     setBusy(true); onError('')
     try {
-      const result = await api<CampaignLaunchResult>(`/api/v1/email-campaigns/${campaignId}/launch`, {
+      const result = await campaignApi<CampaignLaunchResult>(`/api/v1/email-campaigns/${campaignId}/launch`, {
         method: 'POST',
       })
       await refreshCampaign()
@@ -536,7 +558,7 @@ function CampaignWorkspace({
         `Campaign ${result.status}: sent ${result.sent}, failed ${result.failed}, skipped suppressed ${result.skipped_suppressed}, remaining pending ${result.remaining_pending}.`,
       )
     } catch (reason) {
-      onError(errorMessage(reason))
+      onError(reason instanceof Error ? reason.message : errorMessage(reason))
     } finally {
       setBusy(false)
     }
@@ -781,6 +803,16 @@ function CampaignWorkspace({
           ) : (
             <button className="secondary" type="button" disabled>
               Sending is disabled
+            </button>
+          )}
+          {failedCount > 0 && (
+            <button
+              className="secondary"
+              type="button"
+              disabled={busy || value.status === 'sending'}
+              onClick={() => void retryFailed()}
+            >
+              Retry failed ({failedCount})
             </button>
           )}
           {sendingEnabled && !canSend && pendingCount > 0 && (

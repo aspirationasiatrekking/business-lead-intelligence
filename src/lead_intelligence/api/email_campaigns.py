@@ -33,9 +33,10 @@ from src.lead_intelligence.email_campaigns.imports import (
     preview_recipient_file,
 )
 from src.lead_intelligence.email_campaigns.sender import (
+    EmailSenderProtocol,
     OutboundEmail,
     SmtpConfig,
-    SmtpEmailSender,
+    create_email_sender,
 )
 
 router = APIRouter(prefix="/api/v1/email-campaigns", tags=["Email campaigns"])
@@ -49,8 +50,8 @@ def get_smtp_config() -> SmtpConfig:
     return SmtpConfig.load()
 
 
-def get_email_sender(config: SmtpConfig) -> SmtpEmailSender:
-    return SmtpEmailSender(config)
+def get_email_sender(config: SmtpConfig) -> EmailSenderProtocol:
+    return create_email_sender(config)
 
 
 class CampaignCreate(BaseModel):
@@ -118,6 +119,7 @@ class TestSendInput(BaseModel):
 
 class CampaignConfigResponse(BaseModel):
     sending_enabled: bool
+    provider: Literal["brevo", "smtp"] | None = None
     default_sender_email: str | None
     default_sender_name: str | None
     allowed_senders: list[str]
@@ -246,6 +248,10 @@ class TestSendResult(BaseModel):
     message_id: str | None = None
 
 
+class RetryFailedResult(BaseModel):
+    reset_count: int
+
+
 def _summary(campaign: EmailCampaignRecord, recipient_count: int) -> CampaignSummary:
     return CampaignSummary(
         id=campaign.id,
@@ -305,6 +311,7 @@ def get_campaign_config(
     del principal
     return CampaignConfigResponse(
         sending_enabled=smtp_config.is_ready,
+        provider=smtp_config.active_provider,
         default_sender_email=smtp_config.default_sender_email,
         default_sender_name=smtp_config.default_sender_name,
         allowed_senders=sorted(smtp_config.allowed_senders),
@@ -906,7 +913,10 @@ def launch_campaign(
     with request.app.state.session_factory.begin() as write_session:
         service = EmailCampaignService(write_session)
         sent_count, failed_count, final_status = service.record_send_results(
-            campaign_id, principal.id, outcomes
+            campaign_id,
+            principal.id,
+            outcomes,
+            provider_name=smtp_config.active_provider or "smtp",
         )
         remaining = (
             write_session.scalar(
@@ -926,6 +936,21 @@ def launch_campaign(
         skipped_suppressed=int(suppressed_count),
         remaining_pending=int(remaining),
     )
+
+
+@router.post("/{campaign_id}/retry-failed")
+def retry_failed(
+    campaign_id: UUID,
+    request: Request,
+    principal: UserDep,
+) -> RetryFailedResult:
+    with request.app.state.session_factory.begin() as session:
+        reset_count = _run(
+            lambda: EmailCampaignService(session).retry_failed_recipients(
+                campaign_id, principal.id
+            )
+        )
+    return RetryFailedResult(reset_count=reset_count)
 
 
 @router.post("/suppression", status_code=201)

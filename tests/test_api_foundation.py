@@ -139,6 +139,7 @@ def test_openapi_exposes_routes(client):
         "/api/v1/email-campaigns/{campaign_id}/recipients/{recipient_id}",
         "/api/v1/email-campaigns/{campaign_id}/template",
         "/api/v1/email-campaigns/{campaign_id}/test-send",
+        "/api/v1/email-campaigns/{campaign_id}/retry-failed",
         "/api/v1/email-campaigns/{campaign_id}/launch",
         "/api/v1/email-campaigns/suppression",
         "/api/v1/email-templates",

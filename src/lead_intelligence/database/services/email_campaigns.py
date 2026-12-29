@@ -630,6 +630,38 @@ class EmailCampaignService:
         ).all()
         return {str(status): int(count) for status, count in rows}
 
+    def retry_failed_recipients(self, campaign_id: UUID, owner_id: UUID) -> int:
+        """Reset failed recipients back to pending so the user can re-send them."""
+        campaign = self.get_campaign(campaign_id, owner_id)
+        if campaign.status == "sending":
+            raise CampaignConflictError(
+                "Cannot retry failed recipients while campaign is sending"
+            )
+        result = self.session.execute(
+            update(EmailCampaignRecipientRecord)
+            .where(
+                EmailCampaignRecipientRecord.campaign_id == campaign.id,
+                EmailCampaignRecipientRecord.status == "failed",
+            )
+            .values(
+                status="pending",
+                last_error_code=None,
+                claimed_at=None,
+                next_attempt_at=None,
+            )
+        )
+        reset_count = int(result.rowcount or 0)
+        if reset_count > 0:
+            campaign.status = (
+                "ready"
+                if campaign.lawful_basis_confirmed
+                and campaign.subject_template
+                and campaign.body_text_template
+                else "draft"
+            )
+        self.session.flush()
+        return reset_count
+
     def record_send_results(
         self,
         campaign_id: UUID,

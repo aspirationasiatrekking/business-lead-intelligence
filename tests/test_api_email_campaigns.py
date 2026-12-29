@@ -63,11 +63,34 @@ def test_campaign_config_returns_non_secret_status_and_placeholders():
     assert response.status_code == 200
     data = response.json()
     assert data["sending_enabled"] is True
+    assert data["provider"] == "smtp"
     assert data["default_sender_email"] == "sales@company.example"
     assert "business_name" in data["placeholders"]
     assert "location" in data["placeholders"]
     assert "super-secret-password" not in response.text
     assert "hidden-user" not in response.text
+
+
+def test_campaign_config_prefers_brevo_https_without_exposing_key():
+    from src.lead_intelligence.api.email_campaigns import get_smtp_config
+    from src.lead_intelligence.email_campaigns.sender import SmtpConfig
+
+    principal = Principal(uuid4(), "employee", "Employee", "employee", False)
+    app = create_app(engine_factory=MagicMock(), auth_config=AuthConfig())
+    app.dependency_overrides[require_user] = lambda: principal
+    app.dependency_overrides[get_smtp_config] = lambda: SmtpConfig(
+        enabled=True,
+        brevo_api_key="xkeysib-never-leak-this",
+        default_sender_email="sales@company.example",
+    )
+
+    with TestClient(app, base_url="https://localhost") as client:
+        response = client.get("/api/v1/email-campaigns/config")
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "brevo"
+    assert response.json()["sending_enabled"] is True
+    assert "xkeysib-never-leak-this" not in response.text
 
 
 def test_launch_sends_individual_emails_when_smtp_is_enabled():
