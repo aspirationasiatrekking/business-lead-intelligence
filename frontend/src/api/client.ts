@@ -120,10 +120,23 @@ export type EmailCampaign = {
   status: string
   recipient_count: number
   lawful_basis_confirmed: boolean
+  sender_name?: string | null
+  sender_email?: string | null
+  reply_to_email?: string | null
   created_at: string
   updated_at: string
   subject_template?: string | null
   body_text_template?: string | null
+  status_counts?: Record<string, number>
+}
+
+export type EmailCampaignConfig = {
+  sending_enabled: boolean
+  default_sender_email: string | null
+  default_sender_name: string | null
+  allowed_senders: string[]
+  max_batch_size: number
+  placeholders: string[]
 }
 
 export type CampaignImportResult = {
@@ -133,10 +146,45 @@ export type CampaignImportResult = {
   invalid_rows: { row: number; message: string }[]
 }
 
+export type CampaignImportPreviewRecipient = {
+  business_name: string
+  email: string
+  country?: string | null
+  city?: string | null
+  contact_person?: string | null
+}
+
 export type CampaignImportPreview = {
   total_rows: number
   valid_rows: number
   errors: { row: number; message: string }[]
+  sample_recipients?: CampaignImportPreviewRecipient[]
+}
+
+export type ManualRecipientResult = {
+  added: number
+  suppressed: number
+  skipped_duplicates: number
+  invalid_emails: string[]
+}
+
+export type CampaignLaunchResult = {
+  status: string
+  attempted: number
+  sent: number
+  failed: number
+  skipped_suppressed: number
+  remaining_pending: number
+}
+
+export type TestSendResult = {
+  sent: boolean
+  recipient_email: string
+  message_id: string | null
+}
+
+export function apiErrorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : errorMessage(error)
 }
 
 export async function uploadCampaignImport(

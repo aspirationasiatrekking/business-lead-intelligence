@@ -80,6 +80,24 @@ fieldset:disabled { opacity: .7; }
 .notice { display: grid; gap: .7rem; background: #eef7f7; border: 1px solid #bcd7d7; padding: 1rem; border-radius: 8px; overflow-wrap: anywhere; }
 .grow { flex: 1; min-width: min(100%, 260px); }
 .campaign-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: .6rem 0; max-width: 80ch; }
+.campaign-tabs { display: flex; flex-wrap: wrap; gap: .5rem; border-bottom: 1px solid #dfe6ec; padding-bottom: .6rem; }
+.campaign-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .8rem; align-items: end; }
+.placeholder-bar { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.chip-button { border: 1px solid #b9d1d1; background: #f2fafa; color: #0f5656; border-radius: 999px; padding: .25rem .65rem; font-size: .8rem; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.chip-button:hover:not(:disabled) { background: #dff1f1; }
+.danger { background: white; border: 1px solid #e0b4b4; color: #9e2424; padding: .5rem .8rem; border-radius: 8px; font-weight: 650; font-size: .85rem; }
+.danger:hover:not(:disabled) { background: #fff1f1; }
+.stat-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.stat-pill { background: #edf3f7; color: #234052; padding: .25rem .65rem; border-radius: 999px; font-size: .8rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat-pill-sent { background: #e2f4e8; color: #17603b; }
+.stat-pill-failed { background: #ffeded; color: #a12828; }
+.stat-pill-pending { background: #e4efff; color: #1e5092; }
+.live-preview-box { border: 1px solid #dfe6ec; background: #f9fbfc; border-radius: 8px; padding: .9rem; display: grid; gap: .5rem; }
+.subsection { border-top: 1px solid #e7edf1; padding-top: 1rem; display: grid; gap: .8rem; }
+textarea { width: 100%; font: inherit; border: 1px solid #aebdc9; padding: .7rem .8rem; border-radius: 8px; background: white; color: #172334; resize: vertical; }
+textarea:focus-visible { outline: 3px solid #55a9ac; outline-offset: 3px; }
+.badge-enabled { color: #17603b; background: #e2f4e8; padding: .2rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 700; }
+.badge-disabled { color: #865000; background: #fff1cf; padding: .2rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 700; }
 .text-link { color: #126b6b; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 .detail-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; font-size: .9rem; }
 .detail-list dt { color: #526478; font-weight: 650; }

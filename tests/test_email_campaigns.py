@@ -235,3 +235,218 @@ def test_stored_business_import_copies_contact_without_mutating_canonical_record
     assert business_id in params.values()
     assert "bli" in params.values()
     session.add.assert_not_called()
+
+
+def test_xlsx_export_with_multiple_emails_splits_rows_and_ignores_extra_columns():
+    data = _xlsx(
+        [
+            [
+                "Business Name",
+                "Address",
+                "Emails",
+                "Phone Numbers",
+                "Website",
+                "Category",
+                "City",
+                "Country",
+                "Lead Score",
+                "Lead Quality",
+            ],
+            [
+                "Himalayan Treks",
+                "Thamel 12",
+                (
+                    "sales@himalayan.example; info@himalayan.example, "
+                    "ops@himalayan.example"
+                ),
+                "+977-1-5550100",
+                "https://himalayan.example",
+                "Tour Operator",
+                "Kathmandu",
+                "Nepal",
+                "90",
+                "High",
+            ],
+        ]
+    )
+
+    preview = preview_recipient_file(data, "xlsx")
+
+    assert preview.total_rows == 1
+    assert preview.errors == ()
+    assert len(preview.recipients) == 3
+    assert [r.normalized_email for r in preview.recipients] == [
+        "sales@himalayan.example",
+        "info@himalayan.example",
+        "ops@himalayan.example",
+    ]
+    assert all(r.business_name == "Himalayan Treks" for r in preview.recipients)
+    assert all(r.city == "Kathmandu" for r in preview.recipients)
+    assert all(r.address == "Thamel 12" for r in preview.recipients)
+    assert all(r.category == "Tour Operator" for r in preview.recipients)
+    assert all(r.phone == "+977-1-5550100" for r in preview.recipients)
+
+
+def test_csv_with_only_email_column_derives_business_name_from_domain():
+    data = b"Email\nhello@alpine-guides.example\n"
+
+    preview = preview_recipient_file(data, "csv")
+
+    assert preview.total_rows == 1
+    assert preview.errors == ()
+    assert preview.recipients[0].business_name == "alpine-guides.example"
+    assert preview.recipients[0].normalized_email == "hello@alpine-guides.example"
+
+
+def test_enhanced_placeholders_render_location_email_and_contact_fields():
+    template = (
+        "Hi {business_name} in {location} ({category}) - {email} / {phone} / {address}"
+    )
+
+    validate_template(template)
+    rendered = render_plain_text(
+        template,
+        {
+            "business_name": "Peak Tours",
+            "city": "Pokhara",
+            "country": "Nepal",
+            "category": "Trekking",
+            "email": "info@peak.example",
+            "phone": "+977-61-123456",
+            "address": "Lakeside Rd",
+        },
+    )
+
+    assert rendered == (
+        "Hi Peak Tours in Pokhara, Nepal (Trekking) - "
+        "info@peak.example / +977-61-123456 / Lakeside Rd"
+    )
+
+
+def test_manual_recipient_add_splits_multiple_emails_and_reports_invalid():
+    session = Mock()
+    campaign = Mock(status="draft")
+    session.scalar.return_value = campaign
+    session.scalars.side_effect = [
+        Mock(all=Mock(return_value=[])),
+        Mock(all=Mock(return_value=["one@example.com", "two@example.com"])),
+    ]
+
+    added, suppressed, skipped, invalid = EmailCampaignService(
+        session
+    ).add_manual_recipients(
+        uuid4(),
+        uuid4(),
+        email="one@example.com; bad-email, two@example.com",
+        business_name="Example Co",
+    )
+
+    assert (added, suppressed, skipped) == (2, 0, 0)
+    assert invalid == ["bad-email"]
+
+
+def test_update_sender_validates_email_and_rejects_crlf():
+    session = Mock()
+    campaign = Mock(status="draft")
+    session.scalar.return_value = campaign
+    service = EmailCampaignService(session)
+
+    service.update_sender(
+        uuid4(),
+        uuid4(),
+        sender_name="Aspiration Asia",
+        sender_email="Sales@Example.com",
+        reply_to_email="info@example.com",
+    )
+    assert campaign.sender_name == "Aspiration Asia"
+    assert campaign.sender_email == "sales@example.com"
+    assert campaign.reply_to_email == "info@example.com"
+
+    with pytest.raises(ValueError, match="line breaks"):
+        service.update_sender(
+            uuid4(),
+            uuid4(),
+            sender_name="Bad\r\nHeader",
+            sender_email="sales@example.com",
+            reply_to_email=None,
+        )
+
+    with pytest.raises(ValueError, match="Invalid sender email"):
+        service.update_sender(
+            uuid4(),
+            uuid4(),
+            sender_name="Team",
+            sender_email="not-an-email",
+            reply_to_email=None,
+        )
+
+
+def test_smtp_sender_sends_individual_messages_and_isolates_failures():
+    from unittest.mock import patch
+
+    from src.lead_intelligence.email_campaigns.sender import (
+        OutboundEmail,
+        SmtpConfig,
+        SmtpEmailSender,
+        build_email_message,
+    )
+
+    msg = build_email_message(
+        OutboundEmail(
+            sender_email="sales@company.example",
+            sender_name="Company\r\nBcc: evil@attacker.example",
+            reply_to_email="reply@company.example",
+            recipient_email="owner@biz1.example",
+            subject="Hello\r\nSubject-Inject: bad",
+            body_text="Hi there",
+        )
+    )
+    assert msg["To"] == "owner@biz1.example"
+    assert msg["Reply-To"] == "reply@company.example"
+    assert "\r" not in msg["Subject"] and "\n" not in msg["Subject"]
+    assert "\r" not in msg["From"] and "\n" not in msg["From"]
+
+    config = SmtpConfig(
+        enabled=True,
+        host="smtp.example.com",
+        port=587,
+        security="starttls",
+        username="user",
+        password="secret",
+        allowed_senders=frozenset({"sales@company.example"}),
+        send_delay_seconds=0.0,
+    )
+    fake_client = Mock()
+    fake_client.send_message.side_effect = [{}, {"bad@biz2.example": (550, b"No")}]
+
+    with patch.object(SmtpEmailSender, "_open_client", return_value=fake_client):
+        results = SmtpEmailSender(config).send_batch(
+            [
+                OutboundEmail(
+                    sender_email="sales@company.example",
+                    recipient_email="owner@biz1.example",
+                    subject="S1",
+                    body_text="B1",
+                ),
+                OutboundEmail(
+                    sender_email="sales@company.example",
+                    recipient_email="bad@biz2.example",
+                    subject="S2",
+                    body_text="B2",
+                ),
+                OutboundEmail(
+                    sender_email="unapproved@other.example",
+                    recipient_email="owner@biz3.example",
+                    subject="S3",
+                    body_text="B3",
+                ),
+            ]
+        )
+
+    assert results[0][0] is True and results[0][1] is not None
+    assert results[1] == (False, None, "smtp_recipient_refused")
+    assert results[2] == (False, None, "sender_not_allowed")
+    assert fake_client.send_message.call_count == 2
+    sent_tos = [call.args[0]["To"] for call in fake_client.send_message.call_args_list]
+    assert sent_tos == ["owner@biz1.example", "bad@biz2.example"]
+    fake_client.quit.assert_called_once()

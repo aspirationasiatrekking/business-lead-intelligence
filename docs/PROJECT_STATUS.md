@@ -8,8 +8,11 @@ Internal company project for Aspiration Asia Trekking; approximately 3–4 emplo
 
 The current tree includes country-wide requested-location exports, shared lead
 groups, combined-filter exports, and draft-only email campaign preparation.
-The configured database is now at Alembic revision `e14f7b26c9a1`. Outbound
-email remains disabled; other environments were not checked.
+The configured database is now at Alembic revision `f3a1c8e2d904`, which adds
+optional campaign sender fields (`sender_name`, `sender_email`, `reply_to_email`)
+and extra recipient personalization fields (`address`, `category`, `phone`).
+Outbound email remains disabled by default unless `BLI_EMAIL_SENDING_ENABLED=1`
+and SMTP environment variables are configured; other environments were not checked.
 
 Commit `101d7ba` adds a built-in adapter for the exact public ECTAA full-members
 URL. A bounded live fetch parsed 33 unique associations with contact evidence,

@@ -16,6 +16,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_ROWS = 1000
+MAX_IMPORT_RECIPIENTS = 1000
 MAX_IMPORT_COLUMNS = 32
 MAX_CELL_LENGTH = 10_000
 MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
@@ -27,20 +28,37 @@ _HEADER_ALIASES = {
     "company": "business_name",
     "company name": "business_name",
     "company_name": "business_name",
+    "name": "business_name",
+    "organization": "business_name",
     "email": "email",
+    "emails": "email",
+    "e-mail": "email",
+    "e-mails": "email",
     "email address": "email",
+    "email addresses": "email",
     "email_address": "email",
+    "email_addresses": "email",
+    "mail": "email",
     "country": "country",
     "city": "city",
     "website": "website",
     "contact": "contact_person",
     "contact person": "contact_person",
     "contact_person": "contact_person",
+    "address": "address",
+    "street address": "address",
+    "category": "category",
+    "industry": "category",
+    "phone": "phone",
+    "phone number": "phone",
+    "phone numbers": "phone",
+    "phone_number": "phone",
+    "phone_numbers": "phone",
+    "telephone": "phone",
+    "tel": "phone",
 }
-_ALLOWED_FIELDS = frozenset(
-    {"business_name", "email", "country", "city", "website", "contact_person"}
-)
 _HEADER_NORMALIZER = re.compile(r"\s+")
+_EMAIL_SPLIT_RE = re.compile(r"[;,|\r\n\t]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +71,9 @@ class CampaignRecipientInput:
     city: str | None = None
     website: str | None = None
     contact_person: str | None = None
+    address: str | None = None
+    category: str | None = None
+    phone: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +91,27 @@ class ImportPreview:
 
 class ImportFormatError(ValueError):
     """The uploaded spreadsheet is malformed or outside the supported bounds."""
+
+
+def split_email_values(raw: str) -> list[str]:
+    """Split a cell or text block containing one or more emails into trimmed items."""
+    parts: list[str] = []
+    for chunk in _EMAIL_SPLIT_RE.split(raw):
+        stripped = chunk.strip()
+        if not stripped:
+            continue
+        # Handle space-separated email addresses when there are multiple @ signs.
+        if stripped.count("@") > 1 and " " in stripped:
+            parts.extend(token.strip() for token in stripped.split() if token.strip())
+        else:
+            parts.append(stripped)
+    return parts
+
+
+def derive_business_name(email: str) -> str:
+    """Derive a non-empty fallback label from an email address domain."""
+    domain = email.rsplit("@", 1)[-1].strip()
+    return domain[:300] if domain else email[:300]
 
 
 def _clean_cell(value: object, *, field: str, required: bool = False) -> str | None:
@@ -108,13 +150,18 @@ def _normalize_headers(values: tuple[object, ...]) -> tuple[str | None, ...]:
         normalized = _HEADER_NORMALIZER.sub(" ", raw.casefold()).strip()
         field = _HEADER_ALIASES.get(normalized)
         if field is None:
-            raise ImportFormatError("Unsupported column header")
+            # Safely ignore unrelated columns (e.g., Lead Score, District, Source URLs)
+            # so spreadsheets exported directly from this app import smoothly.
+            headers.append(None)
+            continue
         if field in seen:
-            raise ImportFormatError("The file contains duplicate mapped columns")
+            # Keep first mapped column if an export has duplicate alias headers.
+            headers.append(None)
+            continue
         seen.add(field)
         headers.append(field)
-    if not {"business_name", "email"}.issubset(seen):
-        raise ImportFormatError("Required columns: business name and email")
+    if "email" not in seen:
+        raise ImportFormatError("Required column: Email (or Emails)")
     return tuple(headers)
 
 
@@ -205,7 +252,7 @@ def _rows_from_xlsx(
 def preview_recipient_file(
     data: bytes, file_format: Literal["csv", "xlsx"]
 ) -> ImportPreview:
-    """Parse a bounded file and return only syntactically valid recipient rows."""
+    """Parse a bounded file, splitting multi-email cells into separate recipients."""
 
     if not data or len(data) > MAX_IMPORT_BYTES:
         raise ImportFormatError("The file must be between 1 byte and 5 MiB")
@@ -225,54 +272,107 @@ def preview_recipient_file(
         ):
             errors.append(ImportRowError(row_number, "Unexpected extra data"))
             continue
-        cells = dict(zip(headers, values, strict=False))
+        cells: dict[str, object] = {}
+        for header, value in zip(headers, values, strict=False):
+            if header is not None:
+                cells[header] = value
         try:
-            business_name = _clean_cell(
-                cells.get("business_name"), field="Business name", required=True
+            raw_business_name = _clean_cell(
+                cells.get("business_name"), field="Business name", required=False
             )
-            email = _clean_cell(cells.get("email"), field="Email", required=True)
-            if business_name is None or email is None:
-                raise ValueError("Business name and email are required")
-            if len(business_name) > 300:
+            if raw_business_name is not None and len(raw_business_name) > 300:
                 raise ValueError("Business name is too long")
-            try:
-                normalized_email = validate_email(
-                    email, check_deliverability=False
-                ).normalized.lower()
-            except EmailNotValidError as exc:
-                raise ValueError("Invalid email address") from exc
-            if normalized_email in seen_emails:
-                raise ValueError("Duplicate email in this file")
-            seen_emails.add(normalized_email)
-            recipients.append(
-                CampaignRecipientInput(
-                    business_name=business_name,
-                    email=email,
-                    normalized_email=normalized_email,
-                    country=_bounded(
-                        _clean_cell(cells.get("country"), field="Country"),
-                        field="Country",
-                        limit=128,
-                    ),
-                    city=_bounded(
-                        _clean_cell(cells.get("city"), field="City"),
-                        field="City",
-                        limit=256,
-                    ),
-                    website=_bounded(
-                        _clean_cell(cells.get("website"), field="Website"),
-                        field="Website",
-                        limit=2048,
-                    ),
-                    contact_person=_bounded(
-                        _clean_cell(
-                            cells.get("contact_person"), field="Contact person"
-                        ),
-                        field="Contact person",
-                        limit=200,
-                    ),
-                )
+            raw_email_cell = _clean_cell(
+                cells.get("email"), field="Email", required=True
             )
+            if raw_email_cell is None:
+                raise ValueError("Email is required")
+            candidates = split_email_values(raw_email_cell)
+            if not candidates:
+                raise ValueError("Email is required")
+
+            country = _bounded(
+                _clean_cell(cells.get("country"), field="Country"),
+                field="Country",
+                limit=128,
+            )
+            city = _bounded(
+                _clean_cell(cells.get("city"), field="City"),
+                field="City",
+                limit=256,
+            )
+            website = _bounded(
+                _clean_cell(cells.get("website"), field="Website"),
+                field="Website",
+                limit=2048,
+            )
+            contact_person = _bounded(
+                _clean_cell(cells.get("contact_person"), field="Contact person"),
+                field="Contact person",
+                limit=200,
+            )
+            address = _bounded(
+                _clean_cell(cells.get("address"), field="Address"),
+                field="Address",
+                limit=1000,
+            )
+            category = _bounded(
+                _clean_cell(cells.get("category"), field="Category"),
+                field="Category",
+                limit=256,
+            )
+            phone = _bounded(
+                _clean_cell(cells.get("phone"), field="Phone"),
+                field="Phone",
+                limit=128,
+            )
+
+            for candidate in candidates:
+                if len(recipients) >= MAX_IMPORT_RECIPIENTS:
+                    errors.append(
+                        ImportRowError(
+                            row_number,
+                            f"Skipped {candidate}: exceeds {MAX_IMPORT_RECIPIENTS} "
+                            "recipient limit",
+                        )
+                    )
+                    continue
+                try:
+                    normalized_email = validate_email(
+                        candidate, check_deliverability=False
+                    ).normalized.lower()
+                except EmailNotValidError:
+                    errors.append(
+                        ImportRowError(
+                            row_number, f"Invalid email address: {candidate}"
+                        )
+                    )
+                    continue
+                if normalized_email in seen_emails:
+                    errors.append(
+                        ImportRowError(
+                            row_number, f"Duplicate email in this file: {candidate}"
+                        )
+                    )
+                    continue
+                seen_emails.add(normalized_email)
+                business_name = raw_business_name or derive_business_name(
+                    normalized_email
+                )
+                recipients.append(
+                    CampaignRecipientInput(
+                        business_name=business_name,
+                        email=candidate,
+                        normalized_email=normalized_email,
+                        country=country,
+                        city=city,
+                        website=website,
+                        contact_person=contact_person,
+                        address=address,
+                        category=category,
+                        phone=phone,
+                    )
+                )
         except ValueError as exc:
             errors.append(ImportRowError(row_number, str(exc)))
     return ImportPreview(tuple(recipients), tuple(errors), len(rows))

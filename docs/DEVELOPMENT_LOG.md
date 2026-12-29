@@ -320,3 +320,22 @@ remain disabled by default. Production readiness has not been verified.
 - `pip check`, repository-wide Ruff lint and Ruff format checks passed.
 - Focused worker/admission regression tests: 67 passed.
 - One existing Starlette/httpx `TestClient` deprecation warning remains.
+
+## 28 December 2026 — Email Campaign Enhancements and SMTP Delivery
+
+### Completed Work
+
+- Added Alembic revision `f3a1c8e2d904` (dependent on `e14f7b26c9a1`) adding nullable `sender_name`, `sender_email`, `reply_to_email` columns on `email_campaigns` and `address`, `category`, `phone` columns on `email_campaign_recipients`. Verified single-head graph, offline SQL, and applied to the configured database.
+- Updated spreadsheet import (`imports.py`) to accept `Email`/`Emails` and common aliases, safely ignore extra columns (such as app export columns), fall back to email domain if business name is absent, and split multiple emails in the same cell (`;`, `,`, newlines, tabs, `|`) into separate recipient rows.
+- Added stdlib TLS SMTP sender (`sender.py`) that sends one individual message per recipient (never exposing other businesses in CC/BCC), sanitizes headers against CRLF injection, supports `SMTP_ALLOWED_SENDERS`, isolates per-recipient failures, and keeps outbound delivery fail-closed (`503`) unless `BLI_EMAIL_SENDING_ENABLED=1` and `SMTP_HOST` are configured.
+- Enhanced template placeholders with `{location}`, `{email}`, `{address}`, `{category}`, and `{phone}` alongside the original five fields, with strict allowlist validation.
+- Added API endpoints for config (`GET /config`), sender details (`PATCH /{id}/sender`), manual recipient add (`POST /{id}/recipients` with multi-email splitting), recipient removal (`DELETE /{id}/recipients/{rid}`), draft deletion (`DELETE /{id}`), and test sending (`POST /{id}/test-send`). Updated `POST /{id}/launch` to send individually when SMTP is enabled and remain fail-closed when disabled.
+- Redesigned `EmailCampaigns.tsx`: removed the stored-businesses selection table, added tabbed Excel/CSV import + manual email entry, sender fields, clickable placeholder chips with live preview, status counts, recipient removal, test email sending, and campaign deletion. Updated `.env.example` with commented SMTP variables (no credentials committed).
+
+### Verification
+
+- Alembic migrated the configured database from `e14f7b26c9a1` to `f3a1c8e2d904 (head)`.
+- Full backend suite: 2,508 passed; 89% statement coverage (8,844 statements, 1,003 missed); 3 existing warnings (`asyncio_default_fixture_loop_scope`, OpenTelemetry deprecation, Starlette/httpx `TestClient` deprecation).
+- Full frontend suite: 11 test files, 39 passed; `eslint .` and `tsc -b && vite build` passed.
+- `pip check`, repository-wide Ruff lint (`All checks passed!`), and Ruff format check (`283 files already formatted`) passed.
+- No real emails were sent and `.env` was not modified.

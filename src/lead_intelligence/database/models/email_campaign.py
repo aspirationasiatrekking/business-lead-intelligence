@@ -56,6 +56,18 @@ class EmailCampaignRecord(UUIDMixin, TimestampMixin, Base):
             "completed_at IS NULL OR completed_at >= created_at",
             name="completion_time_order",
         ),
+        CheckConstraint(
+            "sender_name IS NULL OR length(btrim(sender_name)) BETWEEN 1 AND 120",
+            name="sender_name_length",
+        ),
+        CheckConstraint(
+            "sender_email IS NULL OR length(btrim(sender_email)) BETWEEN 3 AND 320",
+            name="sender_email_length",
+        ),
+        CheckConstraint(
+            "reply_to_email IS NULL OR length(btrim(reply_to_email)) BETWEEN 3 AND 320",
+            name="reply_to_email_length",
+        ),
         Index("ix_email_campaigns_owner_created", "created_by", "created_at"),
     )
 
@@ -63,6 +75,9 @@ class EmailCampaignRecord(UUIDMixin, TimestampMixin, Base):
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
+    sender_name: Mapped[str | None] = mapped_column(String(120))
+    sender_email: Mapped[str | None] = mapped_column(String(320))
+    reply_to_email: Mapped[str | None] = mapped_column(String(320))
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="draft", server_default="draft"
     )
@@ -173,6 +188,14 @@ class EmailCampaignRecipientRecord(UUIDMixin, Base):
             "sent_at IS NULL OR status IN ('sent', 'uncertain')",
             name="sent_time_status",
         ),
+        CheckConstraint(
+            "category IS NULL OR length(category) <= 256",
+            name="category_length",
+        ),
+        CheckConstraint(
+            "phone IS NULL OR length(phone) <= 128",
+            name="phone_length",
+        ),
         Index("ix_email_campaign_recipients_queue", "campaign_id", "status", "id"),
         Index("ix_email_campaign_recipients_business", "source_business_id", "status"),
     )
@@ -193,6 +216,9 @@ class EmailCampaignRecipientRecord(UUIDMixin, Base):
     city: Mapped[str | None] = mapped_column(String(256))
     website: Mapped[str | None] = mapped_column(Text)
     contact_person: Mapped[str | None] = mapped_column(String(200))
+    address: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(256))
+    phone: Mapped[str | None] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="pending", server_default="pending"
     )

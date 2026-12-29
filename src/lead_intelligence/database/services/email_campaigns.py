@@ -1,8 +1,9 @@
-"""Persistence operations for user-owned email campaign drafts."""
+"""Persistence operations for user-owned email campaign drafts and delivery."""
 
 import re
 import secrets
 import unicodedata
+from datetime import UTC, datetime
 from string import Formatter
 from uuid import UUID
 
@@ -16,26 +17,87 @@ from src.lead_intelligence.database.models.business import (
     BusinessRecord,
 )
 from src.lead_intelligence.database.models.email_campaign import (
+    EmailCampaignEventRecord,
     EmailCampaignRecipientRecord,
     EmailCampaignRecord,
     EmailSuppressionRecord,
     EmailTemplateRecord,
 )
-from src.lead_intelligence.email_campaigns.imports import CampaignRecipientInput
-
-_ALLOWED_TEMPLATE_FIELDS = frozenset(
-    {"business_name", "country", "city", "website", "contact_person"}
+from src.lead_intelligence.email_campaigns.imports import (
+    CampaignRecipientInput,
+    derive_business_name,
+    split_email_values,
 )
+
+TEMPLATE_PLACEHOLDERS = (
+    "business_name",
+    "contact_person",
+    "city",
+    "country",
+    "location",
+    "website",
+    "email",
+    "address",
+    "category",
+    "phone",
+)
+_ALLOWED_TEMPLATE_FIELDS = frozenset(TEMPLATE_PLACEHOLDERS)
 _TEMPLATE_FIELD = re.compile(r"^[a-z_]+$")
 _FORMATTER = Formatter()
 _EMAIL_LOCK_SQL = text(
     "SELECT pg_advisory_xact_lock(hashtextextended(:normalized_email, 0))"
 )
+_EDITABLE_STATUSES = frozenset({"draft", "ready", "paused", "failed"})
 
 
 def _lock_email_identities(session: Session, normalized_emails: list[str]) -> None:
     for email in sorted(set(normalized_emails)):
         session.execute(_EMAIL_LOCK_SQL, {"normalized_email": email})
+
+
+def _clean_single_line(value: str | None, *, field: str, limit: int) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > limit or any(ch in cleaned for ch in "\r\n"):
+        raise ValueError(
+            f"{field} must be up to {limit} characters without line breaks"
+        )
+    return cleaned
+
+
+def _validate_optional_email(value: str | None, *, field: str) -> str | None:
+    cleaned = _clean_single_line(value, field=field, limit=320)
+    if cleaned is None:
+        return None
+    try:
+        return validate_email(cleaned, check_deliverability=False).normalized
+    except EmailNotValidError as exc:
+        raise ValueError(f"Invalid {field.lower()}") from exc
+
+
+def recipient_template_values(
+    recipient: EmailCampaignRecipientRecord,
+) -> dict[str, str | None]:
+    location_parts = [
+        part.strip()
+        for part in (recipient.city, recipient.country)
+        if part and part.strip()
+    ]
+    return {
+        "business_name": recipient.business_name,
+        "country": recipient.country,
+        "city": recipient.city,
+        "location": ", ".join(location_parts) if location_parts else None,
+        "website": recipient.website,
+        "contact_person": recipient.contact_person,
+        "email": recipient.email,
+        "address": recipient.address,
+        "category": recipient.category,
+        "phone": recipient.phone,
+    }
 
 
 class CampaignNotFoundError(LookupError):
@@ -71,6 +133,13 @@ def render_plain_text(template: str, values: dict[str, str | None]) -> str:
     safe_values = {
         field: (values.get(field) or "") for field in _ALLOWED_TEMPLATE_FIELDS
     }
+    if not safe_values["location"]:
+        parts = [
+            part.strip()
+            for part in (values.get("city"), values.get("country"))
+            if part and part.strip()
+        ]
+        safe_values["location"] = ", ".join(parts)
     return template.format_map(safe_values)
 
 
@@ -88,7 +157,7 @@ def render_subject(template: str, values: dict[str, str | None]) -> str:
 
 
 class EmailCampaignService:
-    """Enforce campaign ownership and safe draft-only recipient changes."""
+    """Enforce campaign ownership and safe recipient/template/send changes."""
 
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -122,12 +191,59 @@ class EmailCampaignService:
             raise CampaignNotFoundError("Campaign was not found")
         return campaign
 
-    def create_campaign(self, owner_id: UUID, name: str) -> EmailCampaignRecord:
+    def create_campaign(
+        self,
+        owner_id: UUID,
+        name: str,
+        *,
+        sender_name: str | None = None,
+        sender_email: str | None = None,
+        reply_to_email: str | None = None,
+    ) -> EmailCampaignRecord:
         normalized_name = name.strip()
         if not normalized_name or len(normalized_name) > 120:
             raise ValueError("Campaign name must be between 1 and 120 characters")
-        campaign = EmailCampaignRecord(created_by=owner_id, name=normalized_name)
+        campaign = EmailCampaignRecord(
+            created_by=owner_id,
+            name=normalized_name,
+            sender_name=_clean_single_line(sender_name, field="Sender name", limit=120),
+            sender_email=_validate_optional_email(sender_email, field="Sender email"),
+            reply_to_email=_validate_optional_email(
+                reply_to_email, field="Reply-to email"
+            ),
+        )
         self.session.add(campaign)
+        self.session.flush()
+        return campaign
+
+    def delete_campaign(self, campaign_id: UUID, owner_id: UUID) -> None:
+        campaign = self.get_campaign(campaign_id, owner_id)
+        if campaign.status == "sending":
+            raise CampaignConflictError("Cannot delete a campaign while sending")
+        self.session.delete(campaign)
+        self.session.flush()
+
+    def update_sender(
+        self,
+        campaign_id: UUID,
+        owner_id: UUID,
+        *,
+        sender_name: str | None,
+        sender_email: str | None,
+        reply_to_email: str | None,
+    ) -> EmailCampaignRecord:
+        campaign = self.get_campaign(campaign_id, owner_id)
+        if campaign.status == "sending":
+            raise CampaignConflictError("Cannot edit sender while campaign is sending")
+        campaign.sender_name = _clean_single_line(
+            sender_name, field="Sender name", limit=120
+        )
+        campaign.sender_email = _validate_optional_email(
+            sender_email, field="Sender email"
+        )
+        campaign.reply_to_email = _validate_optional_email(
+            reply_to_email, field="Reply-to email"
+        )
         self.session.flush()
         return campaign
 
@@ -140,7 +256,7 @@ class EmailCampaignService:
         body_text: str,
     ) -> EmailCampaignRecord:
         campaign = self.get_campaign(campaign_id, owner_id)
-        if campaign.status not in {"draft", "ready"}:
+        if campaign.status not in _EDITABLE_STATUSES:
             raise CampaignConflictError("Only a draft campaign can be edited")
         clean_subject = subject.strip()
         if (
@@ -164,7 +280,7 @@ class EmailCampaignService:
         self, campaign_id: UUID, owner_id: UUID, confirmed: bool
     ) -> EmailCampaignRecord:
         campaign = self.get_campaign(campaign_id, owner_id)
-        if campaign.status not in {"draft", "ready"}:
+        if campaign.status not in _EDITABLE_STATUSES:
             raise CampaignConflictError("Only a draft campaign can be changed")
         campaign.lawful_basis_confirmed = confirmed
         campaign.status = (
@@ -182,7 +298,7 @@ class EmailCampaignService:
         recipients: tuple[CampaignRecipientInput, ...],
     ) -> tuple[int, int, int]:
         campaign = self.get_campaign(campaign_id, owner_id)
-        if campaign.status not in {"draft", "ready"}:
+        if campaign.status not in _EDITABLE_STATUSES:
             raise CampaignConflictError("Recipients can only be imported to a draft")
         if len(recipients) > 1000:
             raise ValueError("A campaign import cannot exceed 1,000 recipients")
@@ -210,6 +326,9 @@ class EmailCampaignService:
                 "city": item.city,
                 "website": item.website,
                 "contact_person": item.contact_person,
+                "address": item.address,
+                "category": item.category,
+                "phone": item.phone,
                 "status": (
                     "suppressed" if item.normalized_email in suppressed else "pending"
                 ),
@@ -232,6 +351,95 @@ class EmailCampaignService:
         skipped = len(recipients) - added
         self.session.flush()
         return added, suppressed_count, skipped
+
+    def add_manual_recipients(
+        self,
+        campaign_id: UUID,
+        owner_id: UUID,
+        *,
+        email: str,
+        business_name: str | None = None,
+        country: str | None = None,
+        city: str | None = None,
+        website: str | None = None,
+        contact_person: str | None = None,
+        address: str | None = None,
+        category: str | None = None,
+        phone: str | None = None,
+    ) -> tuple[int, int, int, list[str]]:
+        candidates = split_email_values(email)
+        if not candidates:
+            raise ValueError("Enter at least one email address")
+        if len(candidates) > 100:
+            raise ValueError("Add up to 100 email addresses at a time")
+
+        clean_business_name = _clean_single_line(
+            business_name, field="Business name", limit=300
+        )
+        clean_country = _clean_single_line(country, field="Country", limit=128)
+        clean_city = _clean_single_line(city, field="City", limit=256)
+        clean_website = _clean_single_line(website, field="Website", limit=2048)
+        clean_contact = _clean_single_line(
+            contact_person, field="Contact person", limit=200
+        )
+        clean_address = _clean_single_line(address, field="Address", limit=1000)
+        clean_category = _clean_single_line(category, field="Category", limit=256)
+        clean_phone = _clean_single_line(phone, field="Phone", limit=128)
+
+        parsed: list[CampaignRecipientInput] = []
+        invalid: list[str] = []
+        seen: set[str] = set()
+        for candidate in candidates:
+            try:
+                normalized_email = validate_email(
+                    candidate, check_deliverability=False
+                ).normalized.lower()
+            except EmailNotValidError:
+                invalid.append(candidate)
+                continue
+            if normalized_email in seen:
+                continue
+            seen.add(normalized_email)
+            parsed.append(
+                CampaignRecipientInput(
+                    business_name=clean_business_name
+                    or derive_business_name(normalized_email),
+                    email=candidate,
+                    normalized_email=normalized_email,
+                    country=clean_country,
+                    city=clean_city,
+                    website=clean_website,
+                    contact_person=clean_contact,
+                    address=clean_address,
+                    category=clean_category,
+                    phone=clean_phone,
+                )
+            )
+        if not parsed:
+            raise ValueError("No valid email addresses found")
+        added, suppressed, skipped = self.import_recipients(
+            campaign_id, owner_id, tuple(parsed)
+        )
+        return added, suppressed, skipped, invalid
+
+    def delete_recipient(
+        self, campaign_id: UUID, owner_id: UUID, recipient_id: UUID
+    ) -> None:
+        campaign = self.get_campaign(campaign_id, owner_id)
+        if campaign.status == "sending":
+            raise CampaignConflictError(
+                "Recipients cannot be removed while campaign is sending"
+            )
+        recipient = self.session.scalar(
+            select(EmailCampaignRecipientRecord).where(
+                EmailCampaignRecipientRecord.id == recipient_id,
+                EmailCampaignRecipientRecord.campaign_id == campaign.id,
+            )
+        )
+        if recipient is None:
+            raise CampaignNotFoundError("Recipient was not found")
+        self.session.delete(recipient)
+        self.session.flush()
 
     def import_business_contacts(
         self,
@@ -356,7 +564,7 @@ class EmailCampaignService:
         self, campaign_id: UUID, owner_id: UUID, template_id: UUID
     ) -> EmailCampaignRecord:
         campaign = self.get_campaign(campaign_id, owner_id)
-        if campaign.status not in {"draft", "ready"}:
+        if campaign.status not in _EDITABLE_STATUSES:
             raise CampaignConflictError("Only a draft campaign can be edited")
         template = self.session.scalar(
             select(EmailTemplateRecord).where(
@@ -410,3 +618,79 @@ class EmailCampaignService:
         )
         self.session.flush()
         return True
+
+    def recipient_counts_by_status(self, campaign_id: UUID) -> dict[str, int]:
+        rows = self.session.execute(
+            select(
+                EmailCampaignRecipientRecord.status,
+                func.count(EmailCampaignRecipientRecord.id),
+            )
+            .where(EmailCampaignRecipientRecord.campaign_id == campaign_id)
+            .group_by(EmailCampaignRecipientRecord.status)
+        ).all()
+        return {str(status): int(count) for status, count in rows}
+
+    def record_send_results(
+        self,
+        campaign_id: UUID,
+        owner_id: UUID,
+        outcomes: list[tuple[UUID, bool, str | None, str | None]],
+        *,
+        provider_name: str = "smtp",
+    ) -> tuple[int, int, str]:
+        """Persist per-recipient outcomes and compute updated campaign status."""
+        campaign = self.get_campaign(campaign_id, owner_id)
+        now = datetime.now(UTC)
+        sent_count = 0
+        failed_count = 0
+        for recipient_id, ok, message_id, error_code in outcomes:
+            recipient = self.session.scalar(
+                select(EmailCampaignRecipientRecord).where(
+                    EmailCampaignRecipientRecord.id == recipient_id,
+                    EmailCampaignRecipientRecord.campaign_id == campaign.id,
+                )
+            )
+            if recipient is None:
+                continue
+            recipient.attempts = min(recipient.attempts + 1, 10)
+            recipient.claimed_at = None
+            if ok:
+                recipient.status = "sent"
+                recipient.sent_at = now
+                recipient.provider_message_id = message_id[:256] if message_id else None
+                recipient.last_error_code = None
+                sent_count += 1
+                event_type = "sent"
+            else:
+                recipient.status = "failed"
+                recipient.last_error_code = (error_code or "smtp_send_failed")[:64]
+                failed_count += 1
+                event_type = "failed"
+            self.session.add(
+                EmailCampaignEventRecord(
+                    recipient_id=recipient.id,
+                    provider_name=provider_name,
+                    provider_event_id=f"{recipient.id}:{recipient.attempts}:{event_type}",
+                    event_type=event_type,
+                    provider_message_id=recipient.provider_message_id,
+                    occurred_at=now,
+                )
+            )
+        remaining_pending = (
+            self.session.scalar(
+                select(func.count(EmailCampaignRecipientRecord.id)).where(
+                    EmailCampaignRecipientRecord.campaign_id == campaign.id,
+                    EmailCampaignRecipientRecord.status == "pending",
+                )
+            )
+            or 0
+        )
+        if failed_count == 0 and remaining_pending == 0:
+            campaign.status = "completed"
+            campaign.completed_at = now
+        elif sent_count == 0 and failed_count > 0:
+            campaign.status = "failed"
+        else:
+            campaign.status = "paused"
+        self.session.flush()
+        return sent_count, failed_count, campaign.status
