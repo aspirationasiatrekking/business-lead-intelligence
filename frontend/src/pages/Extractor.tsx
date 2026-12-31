@@ -9,17 +9,20 @@ import SearchableSelect from '../components/SearchableSelect'
 import './Extractor.css'
 import DirectoryExtractor from './DirectoryExtractor'
 import CountryBatchExtractor from './CountryBatchExtractor'
+import CityBatchExtractor from './CityBatchExtractor'
 
 export default function Extractor({ user }: { user: User }) {
-  const [mode, setMode] = useState<'business' | 'directory' | 'batch'>('business')
+  const [mode, setMode] = useState<'business' | 'directory' | 'batch' | 'city-batch'>('business')
   return <>
     <div className="actions" role="group" aria-label="Extraction method">
       <button className="secondary" aria-pressed={mode === 'business'} onClick={() => setMode('business')}>Business Search</button>
       <button className="secondary" aria-pressed={mode === 'batch'} onClick={() => setMode('batch')}>Country Batch</button>
+      <button className="secondary" aria-pressed={mode === 'city-batch'} onClick={() => setMode('city-batch')}>City Batch</button>
       <button className="secondary" aria-pressed={mode === 'directory'} onClick={() => setMode('directory')}>Website Directory</button>
     </div>
     {mode === 'business' ? <BusinessExtractor user={user} />
       : mode === 'batch' ? <CountryBatchExtractor user={user} />
+      : mode === 'city-batch' ? <CityBatchExtractor user={user} />
       : <DirectoryExtractor user={user} />}
   </>
 }

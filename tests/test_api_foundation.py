@@ -102,6 +102,7 @@ def test_openapi_exposes_routes(client):
         "/api/v1/searches/check",
         "/api/v1/jobs",
         "/api/v1/jobs/batch",
+        "/api/v1/jobs/batch-cities",
         "/api/v1/jobs/{job_id}",
         "/api/v1/locations",
         "/api/v1/exports",

@@ -359,3 +359,70 @@ def test_directory_rejects_arbitrary_url(client, session, monkeypatch):
     )
     assert response.status_code == 422
     session.begin.assert_not_called()
+
+
+def test_batch_city_submit_queues_independent_city_jobs(client, session):
+    now = datetime(2026, 12, 28, tzinfo=UTC)
+    queries = [
+        SearchQueryRecord(
+            id=uuid4(),
+            country_code="GB",
+            city=city,
+            city_normalized=city.lower(),
+            query="Outbound trekking companies",
+            query_normalized="outbound trekking companies",
+        )
+        for city in ("London", "Manchester")
+    ]
+    jobs = [
+        SearchJobRecord(
+            id=uuid4(),
+            query_id=query.id,
+            max_results=25,
+            status="queued",
+            created_at=now,
+            reported_credits=0,
+            unknown_credit_responses=0,
+        )
+        for query in queries
+    ]
+    session.get.side_effect = queries
+    with patch("src.lead_intelligence.api.jobs.SearchRepository") as repository:
+        repository.return_value.submit.side_effect = jobs
+        response = client.post(
+            "/api/v1/jobs/batch-cities",
+            json={
+                "country_code": "GB",
+                "cities": ["London", "Manchester"],
+                "query": "Outbound trekking companies",
+                "max_results": 25,
+            },
+        )
+
+    assert response.status_code == 202
+    body = response.json()
+    assert [item["city"] for item in body["items"]] == ["London", "Manchester"]
+    assert [item["job"]["city"] for item in body["items"]] == ["London", "Manchester"]
+    assert [
+        call.args[0].signature for call in repository.return_value.submit.call_args_list
+    ] == [
+        ("GB", "london", "outbound trekking companies"),
+        ("GB", "manchester", "outbound trekking companies"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "cities",
+    [[], ["London", "london"], ["x" * 101], [""]],
+)
+def test_invalid_city_batch_is_rejected_before_transaction(client, session, cities):
+    response = client.post(
+        "/api/v1/jobs/batch-cities",
+        json={
+            "country_code": "GB",
+            "cities": cities,
+            "query": "Outbound trekking companies",
+        },
+    )
+    assert response.status_code == 422
+    session.begin.assert_not_called()

@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from src.lead_intelligence.api.auth import require_user
 from src.lead_intelligence.api.dependencies import get_session
 from src.lead_intelligence.api.job_schemas import (
+    BatchCityJobItem,
+    BatchCityJobResponse,
+    BatchCitySearchInput,
     BatchJobItem,
     BatchJobResponse,
     BatchSearchInput,
@@ -234,6 +237,46 @@ def submit_batch_jobs(
                 )
             )
     return BatchJobResponse(items=items)
+
+
+@router.post("/jobs/batch-cities", status_code=202)
+def submit_batch_city_jobs(
+    body: BatchCitySearchInput,
+    session: SessionDep,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> BatchCityJobResponse:
+    requests = body.to_domains()
+    items = []
+    with session.begin():
+        repository = SearchRepository(session)
+        for request in requests:
+            try:
+                job = repository.submit(request)
+            except PersistenceConflictError:
+                items.append(
+                    BatchCityJobItem(
+                        city=request.city,
+                        outcome="skipped",
+                        message=(
+                            "An active or previous matching search was left unchanged."
+                        ),
+                    )
+                )
+                continue
+            job.created_by = principal.id
+            parent = session.get(SearchQueryRecord, job.query_id)
+            if parent is None:
+                raise RecordNotFoundError("Search query not found.")
+            items.append(
+                BatchCityJobItem(
+                    city=request.city,
+                    outcome="queued",
+                    job=job_response(
+                        job, parent, show_credits=principal.role == "admin"
+                    ),
+                )
+            )
+    return BatchCityJobResponse(items=items)
 
 
 def directory_enabled() -> bool:

@@ -33,6 +33,8 @@ A Python-based business lead intelligence platform designed to discover business
 - Combined-filter Export All.
 - Authenticated country-batch searches with country-wide queries and per-country
   progress tracking in the frontend.
+- Authenticated city-batch searches that queue one independent city-scoped job
+  per city within a selected country, with per-city progress and duplicate skips.
 - Authenticated email campaign drafts with bounded CSV/XLSX imports,
   plain-text personalization previews, reusable templates, and workspace-wide
   suppressions. Outbound email sending is disabled.
@@ -142,9 +144,12 @@ cd frontend
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`, sign in, and go to **Extractor → Country Batch**.
-The batch page queues and monitors jobs; it does not start the worker. Start a
-separate worker using the command in the next section.
+Open `http://127.0.0.1:5173`, sign in, and go to **Extractor**. Choose
+**Country Batch** for one country-wide job per selected country, or **City Batch**
+to submit up to 50 city-scoped jobs for one country using the same business query.
+Each city job is tracked separately and uses the existing search pipeline and
+deduplication rules. Both batch pages queue and monitor jobs; they do not start
+the worker. Start a separate worker using the command in the next section.
 
 ### Running the background worker
 

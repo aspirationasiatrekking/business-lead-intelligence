@@ -70,6 +70,8 @@ export type BatchJobItem = {
   job: Job | null
 }
 export type BatchJobResponse = { items: BatchJobItem[] }
+export type BatchCityJobItem = { city: string; outcome: 'queued' | 'skipped'; message: string | null; job: Job | null }
+export type BatchCityJobResponse = { items: BatchCityJobItem[] }
 export type Location = { country_code: string; city: string; business_count: number }
 export type LocationPage = { items: Location[]; limit: number; offset: number; has_more: boolean }
 export type CountryExportCount = { country_code: string; business_count: number }

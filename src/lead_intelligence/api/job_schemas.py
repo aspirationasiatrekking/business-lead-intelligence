@@ -66,6 +66,40 @@ class BatchSearchInput(BaseModel):
         return requests
 
 
+class BatchCitySearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    country_code: str = Field(max_length=16)
+    cities: list[str] = Field(min_length=1, max_length=50)
+    query: str = Field(max_length=250)
+    max_results: int = Field(default=100, ge=1, le=100)
+
+    def to_domains(self) -> list[SearchRequest]:
+        requests = []
+        seen: set[str] = set()
+        try:
+            for city in self.cities:
+                if not city.strip():
+                    raise ValueError("City name cannot be empty.")
+
+                request = SearchRequest(
+                    country_code=self.country_code,
+                    city=city,
+                    query=self.query,
+                    max_results=self.max_results,
+                )
+                validate_search_signature(request)
+                if request.city.casefold() in seen:
+                    raise ValueError("Duplicate city")
+                seen.add(request.city.casefold())
+                requests.append(request)
+        except (TypeError, ValueError, PersistenceValidationError) as exc:
+            raise PersistenceValidationError(
+                "Invalid batch city search request."
+            ) from exc
+        return requests
+
+
 class DirectoryInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -146,8 +180,19 @@ class BatchJobItem(BaseModel):
     job: JobResponse | None = None
 
 
+class BatchCityJobItem(BaseModel):
+    city: str
+    outcome: Literal["queued", "skipped"]
+    message: str | None = None
+    job: JobResponse | None = None
+
+
 class BatchJobResponse(BaseModel):
     items: list[BatchJobItem]
+
+
+class BatchCityJobResponse(BaseModel):
+    items: list[BatchCityJobItem]
 
 
 class SearchCheckResponse(BaseModel):
